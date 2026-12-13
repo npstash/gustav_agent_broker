@@ -257,6 +257,10 @@
           "minLength": 1,
           "description": "An effort of the agent (GET /efforts). Without it: the default effort of the agent"
         },
+        "instructions": {
+          "type": "string",
+          "description": "The instructions of the client for the agent in this session, e.g. how to answer a spoken command. The agent keeps them with the session and adds them to its system prompt, or gives them to its model in another way. Without it: no instructions"
+        },
         "tools": {
           "$ref": "#/$defs/ToolPolicy",
           "description": "Without it: each tool of the agent. Fixed for the life of the session"
@@ -305,7 +309,7 @@
     },
     "SessionSettingsRequest": {
       "type": "object",
-      "description": "A change of the model or the effort of one session",
+      "description": "A change of the model, the effort or the instructions of one session",
       "properties": {
         "model": {
           "type": "string",
@@ -314,6 +318,10 @@
         "effort": {
           "type": "string",
           "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "description": "The instructions of the client for the agent in this session. An empty text removes them."
         }
       },
       "minProperties": 1,

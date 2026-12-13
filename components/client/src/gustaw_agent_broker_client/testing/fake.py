@@ -99,6 +99,7 @@ class FakeBroker:
     config: dict[str, dict[str, JsonValue]] = field(default_factory=lambda: {
         "claude": {"claude.model": "opus", "log.level": "INFO"}})
     sessions: dict[str, JsonObject] = field(default_factory=dict)
+    instructions: dict[str, str] = field(default_factory=dict)      # session ID -> the instructions of the client
     workspaces: set[str] = field(default_factory=lambda: {"x", "."})
     requests: list[Request] = field(default_factory=list)
     # A forced error answer for the next request that is not a stream: (status, error value).
@@ -272,6 +273,8 @@ class FakeBroker:
         session_id = self.add_session(request.match_info["agent"], str(body["client"]), workspace,
                                       model=str(body["model"]), effort=str(body.get("effort", "medium")),
                                       tools=tools if isinstance(tools, dict) else None)
+        if isinstance(body.get("instructions"), str):
+            self.instructions[session_id] = str(body["instructions"])
         return web.json_response(self.sessions[session_id], status=201)
 
     async def _models(self, request: web.Request) -> web.Response:
@@ -296,6 +299,8 @@ class FakeBroker:
         for key in ("model", "effort"):
             if key in body:
                 session[key] = body[key]
+        if isinstance(body.get("instructions"), str):
+            self.instructions[request.match_info["id"]] = str(body["instructions"])
         return web.json_response(session)
 
     async def _list(self, request: web.Request) -> web.Response:

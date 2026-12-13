@@ -146,7 +146,15 @@ def test_models_efforts_tools_and_settings(tls: TlsFiles) -> None:
             assert changed.model == "opus" and changed.effort == "high"
             with pytest.raises(abc_.MessageError):
                 await sc.set_settings()
+            await sc.set_settings(instructions="Speak long.")
+            assert last_request(broker).body == {"instructions": "Speak long."}
+            assert broker.instructions[sc.session_id] == "Speak long."
             await sc.close()
+            spoken = await bc.create_session("claude", "x", "opus", instructions="Speak short.")
+            assert last_request(broker).body == {"client": "client-1", "workspace": "x", "force": False,
+                                                 "model": "opus", "instructions": "Speak short."}
+            assert broker.instructions[spoken.session_id] == "Speak short."
+            await spoken.close()
 
     run(test, tls)
 

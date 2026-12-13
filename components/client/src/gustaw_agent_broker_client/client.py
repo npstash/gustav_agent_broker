@@ -186,10 +186,13 @@ class HttpBrokerClient(BrokerClient):
 
     async def create_session(self, agent: str, workspace: str, model: str, effort: str | None = None,
                              tools: ToolPolicy | None = None, force: bool = False, *,
+                             instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> HttpSessionClient:
         request: JsonObject = {"client": self._client_id, "workspace": workspace, "force": force, "model": model}
         if effort is not None:
             request["effort"] = effort
+        if instructions is not None:
+            request["instructions"] = instructions
         if tools is not None:
             request["tools"] = tools.to_json()
         body = messages.validate("SessionCreateRequest", request)
@@ -209,12 +212,14 @@ class HttpBrokerClient(BrokerClient):
         return await self.call("GET", f"/agents/{_part(agent)}/sessions/{_part(session_id)}", models.parse_session)
 
     async def set_session_settings(self, agent: str, session_id: str, model: str | None = None,
-                                   effort: str | None = None) -> Session:
+                                   effort: str | None = None, instructions: str | None = None) -> Session:
         request: JsonObject = {}
         if model is not None:
             request["model"] = model
         if effort is not None:
             request["effort"] = effort
+        if instructions is not None:
+            request["instructions"] = instructions
         body = messages.validate("SessionSettingsRequest", request)
         return await self.call("PUT", f"/agents/{_part(agent)}/sessions/{_part(session_id)}/settings",
                                models.parse_session, body)
@@ -279,8 +284,9 @@ class HttpSessionClient(SessionClient):
     async def interrupt(self) -> SessionResult:
         return await self._broker.call("POST", self._base + "/interrupt", models.parse_session_result)
 
-    async def set_settings(self, model: str | None = None, effort: str | None = None) -> Session:
-        return await self._broker.set_session_settings(self._agent, self._session_id, model, effort)
+    async def set_settings(self, model: str | None = None, effort: str | None = None,
+                           instructions: str | None = None) -> Session:
+        return await self._broker.set_session_settings(self._agent, self._session_id, model, effort, instructions)
 
     async def events(self) -> AsyncIterator[SessionEvent | InvalidEvent]:
         async for item in self._stream.items():

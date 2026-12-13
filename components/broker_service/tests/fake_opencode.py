@@ -54,6 +54,7 @@ class FakeOpencode:
             web.get("/api/model", self._models), web.get("/api/model/default", self._default),
             web.post("/api/session", self._create), web.get("/api/session", self._list),
             web.get("/api/session/{id}", self._get), web.delete("/api/session/{id}", self._delete),
+            web.patch("/api/session/{id}", self._patch),
             web.post("/api/session/{id}/model", self._model), web.post("/api/session/{id}/prompt", self._prompt),
             web.post("/api/session/{id}/interrupt", self._interrupt), web.get("/api/session/{id}/context", self._ctx),
             web.get("/api/event", self._events),
@@ -126,6 +127,15 @@ class FakeOpencode:
     async def _delete(self, request: web.Request) -> web.Response:
         return web.Response(status=204) if self.sessions.pop(request.match_info["id"], None) else \
             web.json_response({}, status=404)
+
+    async def _patch(self, request: web.Request) -> web.Response:
+        found = self._found(request)
+        body = request["body"]
+        if found is None or not isinstance(body, dict):
+            return web.json_response({}, status=404)
+        if "metadata" in body:
+            found["metadata"] = body["metadata"]
+        return web.json_response({"data": found})
 
     async def _model(self, request: web.Request) -> web.Response:
         found = self._found(request)

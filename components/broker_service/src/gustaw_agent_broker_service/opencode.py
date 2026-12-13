@@ -50,6 +50,8 @@ MODEL_WAIT_S = 30.0
 MODEL_LIST_WAIT_S = 10.0
 MODEL_POLL_S = 0.5
 # The states of a shell command of POST /api/shell that end it. Assumption: OpenCode 2.4.2 gives one of them in
+INSTRUCTIONS = "instructions"             # session metadata: the instructions of the client
+INSTRUCTIONS_SENT = "instructions_sent"   # session metadata: the model got these instructions
 OWN_LANGUAGE = "en"         # the language of each status text that the provider writes itself
 # "status" or "state" of GET /api/shell/{id}. The provider also checks the folder itself, so an unknown state
 # only makes the wait longer.
@@ -223,6 +225,19 @@ def _state(info: JsonObject) -> str:
         if isinstance(busy, (int, float)) and (not isinstance(idle, (int, float)) or busy > idle):
             return "working"
     return "idle"
+
+
+def _meta(info: JsonObject) -> JsonObject:
+    """The metadata that the provider keeps with a session of OpenCode."""
+    metadata = info.get("metadata")
+    return dict(metadata) if isinstance(metadata, dict) else {}
+
+
+def _instructions_meta(instructions: JsonValue) -> JsonObject:
+    """The metadata for new instructions of the client: the model did not get them yet."""
+    if not isinstance(instructions, str):
+        return {}
+    return {INSTRUCTIONS: instructions, INSTRUCTIONS_SENT: False}
 
 
 class OpencodeProvider(AgentProvider):
@@ -450,7 +465,8 @@ class OpencodeProvider(AgentProvider):
         tools = raw_tools if isinstance(raw_tools, dict) else {"allow": None, "deny": []}
         body: JsonObject = {
             "location": {"directory": path}, "model": _model_ref(model), "permissions": permission_rules(tools),
-            "metadata": {"client": request["client"], "workspace": name, "tools": tools},
+            "metadata": {"client": request["client"], "workspace": name, "tools": tools,
+                         **_instructions_meta(request.get("instructions"))},
         }
         created = _data(await self._call("POST", "/api/session", body), f"{self._agent}: create session")
         log.info("Session %s created in %s with %s", created.get("id"), path, model)
@@ -491,7 +507,14 @@ class OpencodeProvider(AgentProvider):
             raise AgentError(409, messages.error_body("busy", "a command runs"))
         if model is not None:
             await self._call("POST", f"/api/session/{quote(session_id, safe='')}/model", {"model": _model_ref(str(model))})
+        instructions = request.get("instructions")
+        meta = _meta(info)
+        if isinstance(instructions, str) and instructions != meta.get(INSTRUCTIONS, ""):
+            await self._set_meta(session_id, {**meta, **_instructions_meta(instructions)})
         return await self.get_session(session_id)
+
+    async def _set_meta(self, session_id: str, meta: JsonObject) -> None:
+        await self._call("PATCH", f"/api/session/{quote(session_id, safe='')}", {"metadata": meta})
 
     async def send_command(self, session_id: str, request: JsonObject) -> JsonObject:
         command = str(request["id"])
@@ -499,11 +522,19 @@ class OpencodeProvider(AgentProvider):
         if _state(info) == "working":
             raise AgentError(409, messages.error_body("busy", "a command runs"))
         message = message_id(command)
+        # OpenCode has no system prompt for one session. The instructions of the client go in front of the
+        # first command of the session, and again after a change of the instructions.
+        meta = _meta(info)
+        instructions = meta.get(INSTRUCTIONS)
+        pending = isinstance(instructions, str) and bool(instructions.strip()) and meta.get(INSTRUCTIONS_SENT) is not True
+        text = f"{instructions}\n\n{request['text']}" if pending else str(request["text"])
         # Before the prompt: a session stream can open before OpenCode delivers the command.
         self._running.set(session_id, command)
         try:
             await self._call("POST", f"/api/session/{quote(session_id, safe='')}/prompt",
-                             {"id": message, "text": str(request["text"])})
+                             {"id": message, "text": text})
+            if pending:
+                await self._set_meta(session_id, {**meta, INSTRUCTIONS_SENT: True})
         except AgentError as exc:
             if exc.status == 409:       # the same message ID: the command exists
                 return {"id": command, "status": "duplicate"}

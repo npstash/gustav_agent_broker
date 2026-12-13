@@ -57,8 +57,9 @@ class SessionClient(ABC):
         """Stop the command that runs."""
 
     @abstractmethod
-    async def set_settings(self, model: str | None = None, effort: str | None = None) -> Session:
-        """Change the model or the effort of this session. Raise BusyError if a command runs."""
+    async def set_settings(self, model: str | None = None, effort: str | None = None,
+                           instructions: str | None = None) -> Session:
+        """Change the model, the effort or the instructions of this session. Raise BusyError if a command runs."""
 
     @abstractmethod
     def events(self) -> AsyncIterator[SessionEvent | InvalidEvent]:
@@ -158,10 +159,12 @@ class BrokerClient(ABC):
     @abstractmethod
     async def create_session(self, agent: str, workspace: str, model: str, effort: str | None = None,
                              tools: ToolPolicy | None = None, force: bool = False, *,
+                             instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> SessionClient:
         """Create a session with a model, and return its session client.
 
         Without ``effort``: the DEFAULT_EFFORT of the agent. Without ``tools``: each tool of the agent.
+        ``instructions``: the instructions of the client for the agent in this session.
         Raise WorkspaceNotFoundError if the folder does not exist and ``force`` is false.
         """
 
@@ -176,8 +179,11 @@ class BrokerClient(ABC):
 
     @abstractmethod
     async def set_session_settings(self, agent: str, session_id: str, model: str | None = None,
-                                   effort: str | None = None) -> Session:
-        """Change the model or the effort of a session. Raise BusyError if a command runs."""
+                                   effort: str | None = None, instructions: str | None = None) -> Session:
+        """Change the model, the effort or the instructions of a session. Raise BusyError if a command runs.
+
+        The agent applies instructions only when they differ from the instructions of the session.
+        """
 
     @abstractmethod
     async def delete_session(self, agent: str, session_id: str) -> None:

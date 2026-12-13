@@ -140,6 +140,30 @@ def test_commands_and_duplicates() -> None:
     run(test)
 
 
+def test_instructions_go_in_front_of_the_first_command_and_again_after_a_change() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid = str((await provider.create_session(request(instructions="Speak short.")))["id"])
+        texts: list[str] = []
+
+        async def send(text: str) -> None:
+            await provider.send_command(sid, {"id": str(uuid.uuid4()), "text": text})
+            texts.append(str(fake.prompts[sid][-1]["text"]))
+
+        await send("one")
+        await send("two")
+        await provider.set_session_settings(sid, {"instructions": "Speak short."})     # the same: no change
+        await send("three")
+        await provider.set_session_settings(sid, {"instructions": "Speak long."})
+        await send("four")
+        await send("five")
+        assert texts == ["Speak short.\n\none", "two", "three", "Speak long.\n\nfour", "five"]
+        plain = str((await provider.create_session(request()))["id"])
+        await provider.send_command(plain, {"id": str(uuid.uuid4()), "text": "hello"})
+        assert fake.prompts[plain][-1]["text"] == "hello"
+
+    run(test)
+
+
 async def take(events: list[Event], stream_events: object, count: int) -> None:
     iterator = stream_events.__aiter__()  # type: ignore[attr-defined]
     while len(events) < count:

@@ -112,3 +112,5 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261211-03 Nestor cdfce6d843c6 The broker controls the agent containers through the asyncio client of the wheel gustaw-hostops-client 0.0.1 (JSON-RPC 2.0): containers.list, containers.control, and one containers.watch stream for each agent container; the tests use the verified fake of the wheel; this changes 20261128-04
 - 20261212-01 Nestor 158ca3d836fc The broker service uses maya-auth 0.0.5 and needs a credential daemon with its socket protocol: the result of secrets.get is {url, authority_info, secrets}
 - 20261213-01 Nestor d06c4d695f82 An agent can give the language of a status or a notice for a text of its own code; the broker keeps it and detects only a text with no language
+- 20261213-02 Nestor 803ac6c17072 A client can give instructions for the agent with a new session and in the session settings; the agent keeps them with the session and applies them only when they differ
+- 20261213-03 Nestor 803ac6c17072 The provider opencode puts the instructions of the client in front of the first command of a session, and again after a change
