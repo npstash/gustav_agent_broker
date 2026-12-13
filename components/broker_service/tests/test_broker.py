@@ -523,6 +523,17 @@ def test_broker_detects_the_language_of_notices_and_statuses(in_tmp: Path, store
             rig.agent.push(session_id, "status", {"kind": "activity", "text": "Teraz sprawdzam konfigurację serwera i testy."})
             activity = await next_item(items)
             assert isinstance(activity, abc_.StatusEvent) and activity.language == "pl"
+            # A language that the agent gives stays: a short text of its own code is not Polish.
+            rig.agent.push(session_id, "status", {"kind": "activity", "text": "running a command", "language": "en"})
+            own = await next_item(items)
+            assert isinstance(own, abc_.StatusEvent) and own.language == "en"
+            rig.agent.push(session_id, "status", {"kind": "activity", "text": "running a command"})
+            short = await next_item(items)
+            assert isinstance(short, abc_.StatusEvent) and short.language == "pl"     # none given: the current language
+            rig.agent.push(session_id, "notice", {"kind": "lifecycle", "command_id": None, "text": "Resumed.",
+                                                  "language": "en"})
+            notice = await next_item(items)
+            assert isinstance(notice, abc_.NoticeEvent) and notice.language == "en"
 
     run(test, in_tmp, store)
 

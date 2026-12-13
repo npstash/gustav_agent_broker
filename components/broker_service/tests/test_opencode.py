@@ -372,7 +372,7 @@ def test_retries_give_retry_status_and_no_thinking_until_output() -> None:
         assert events[3][1] == {"session": sid, "kind": "retry", "text": "Timed out waiting for response headers",
                                 "attempt": 2, "retry_at": "2026-11-27T22:21:30.139Z"}
         assert (events[4][1]["kind"], events[4][1]["attempt"]) == ("retry", 3)
-        assert events[5][1] == {"session": sid, "kind": "activity", "text": "thinking"}
+        assert events[5][1] == {"session": sid, "kind": "activity", "text": "thinking", "language": "en"}
         assert events[6][1]["message"] == "PONG"
 
     run(test)

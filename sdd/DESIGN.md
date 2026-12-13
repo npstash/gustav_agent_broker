@@ -95,7 +95,7 @@ flowchart TD
   - **opencode:** translates each call and each event to and from the OpenCode API (section 6.2.1).
 - **container control:** starts, stops, restarts and inspects the container of an agent, and gives its lifecycle events. It uses hostops (section 6.2.2).
 - **event proxy:** opens one upstream stream for each client session stream. It keeps one upstream agent stream for each agent and merges them into the broker stream. It sends the heartbeat.
-- **language:** gives the language of each free text of each agent (section 6.1.1, "Text language"). The event proxy uses it. An agent gives no language.
+- **language:** gives the language of each free text of each agent (section 6.1.1, "Text language"). The event proxy uses it. An agent can give the language of a `status` or a `notice`.
 
 ### 5.2 Client library
 
@@ -212,6 +212,8 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 
 **Text language.** The broker gives the language of each free text of an agent, for each agent. One mechanism applies to all agents. The free texts are the `message` of a `reply`, the `text` of a `notice` of each kind, and the `text` of a `status` of each kind. An `activity` text can hold words of the agent. A `log` has no language.
 
+- An agent can give the `language` of a `status` or a `notice`. It gives it only for a text that its own code writes, e.g. the fixed text of a tool action. The broker keeps this language and does not detect. The rules below apply to a text with no language from the agent.
+- A text that the broker writes itself, e.g. the notice for the end of the upstream stream, has the language `en`. The provider opencode gives `en` for its own status texts.
 - Each session has a current language. At first it is the first language of LANGUAGES (`en`).
 - The broker detects the language of a text with LANGUAGES and LANGUAGE_THRESHOLD (0.70). A text of fewer than LANGUAGE_MIN_WORDS (4) words, or a text below the threshold, gets the current language. Else it gets the detected language.
 - The language of a reply and of a background result becomes the current language. The language of the other texts does not change it.
@@ -252,7 +254,7 @@ Rules for an agent:
 - The agent stores the client ID and the workspace with the session.
 - The session ID does not change during the life of a session. This applies also when the agent starts a new chat inside the session.
 - `DELETE /sessions/{id}` removes the stored chat of the session.
-- The agent gives no language. A `reply` event of the agent API has no field `language` (section 8.2). The broker gives it (section 6.1.1).
+- A `reply` event of the agent API has no field `language` (section 8.2). The broker gives it (section 6.1.1). In a `status` and a `notice`, the field `language` is optional for the agent (section 6.1.1, "Text language").
 - The agent sends no heartbeat. The connection to the broker is local.
 - The agent does not send the field `agent` in an event. The broker writes the name of the agent into each event that it passes to a client. In the agent API, the field is optional (section 8.2).
 - The agent has no operation that restarts it. The broker restarts its container.

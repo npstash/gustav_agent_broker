@@ -50,6 +50,7 @@ MODEL_WAIT_S = 30.0
 MODEL_LIST_WAIT_S = 10.0
 MODEL_POLL_S = 0.5
 # The states of a shell command of POST /api/shell that end it. Assumption: OpenCode 2.4.2 gives one of them in
+OWN_LANGUAGE = "en"         # the language of each status text that the provider writes itself
 # "status" or "state" of GET /api/shell/{id}. The provider also checks the folder itself, so an unknown state
 # only makes the wait longer.
 SHELL_END_STATES = frozenset({"exited", "completed", "complete", "done", "finished", "succeeded", "success",
@@ -612,15 +613,15 @@ class OpencodeStream(UpstreamStream):
             return self._retry(sid, payload)
         if kind in ("session.text.started", "session.reasoning.started", "session.tool.input.started") and self._retrying:
             self._retrying = False          # the model answers again
-            return [("status", {"session": sid, "kind": "activity", "text": "thinking"})]
+            return [("status", {"session": sid, "kind": "activity", "text": "thinking", "language": OWN_LANGUAGE})]
         if kind == "session.execution.started":
             return [("state", {"session": sid, "state": "working"})]
         if kind == "session.tool.called":
             self._retrying = False
-            return [("status", {"session": sid, "kind": "activity", "text": "using a tool"})]
+            return [("status", {"session": sid, "kind": "activity", "text": "using a tool", "language": OWN_LANGUAGE})]
         if kind == "session.step.started":
             # OpenCode starts a step also for each new try: no output yet.
-            return [] if self._retrying else [("status", {"session": sid, "kind": "activity", "text": "thinking"})]
+            return [] if self._retrying else [("status", {"session": sid, "kind": "activity", "text": "thinking", "language": OWN_LANGUAGE})]
         if kind == "session.text.ended":
             text = payload.get("text")
             self._text = text if isinstance(text, str) else self._text

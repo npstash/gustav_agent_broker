@@ -621,7 +621,7 @@
         },
         "language": {
           "$ref": "#/$defs/Language",
-          "description": "Language of the text. Absent in the agent API: the Agent Broker detects it and writes it."
+          "description": "Language of the text. Optional in the agent API: an agent gives it for a text that its own code writes. Else the Agent Broker detects it and writes it."
         }
       },
       "required": [
@@ -716,7 +716,7 @@
         },
         "language": {
           "$ref": "#/$defs/Language",
-          "description": "Language of the text. Absent in the agent API: the Agent Broker detects it and writes it."
+          "description": "Language of the text. Optional in the agent API: an agent gives it for a text that its own code writes. Else the Agent Broker detects it and writes it."
         }
       },
       "required": [

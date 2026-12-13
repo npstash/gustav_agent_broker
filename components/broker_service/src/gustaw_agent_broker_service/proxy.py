@@ -50,12 +50,13 @@ def lifecycle(agent: str, text: str) -> JsonObject:
 
 
 UPSTREAM_ENDED = "The stream of the agent ended while the command ran."
+BROKER_LANGUAGE = "en"      # the language of each text that the broker writes itself
 
 
 def command_failed(agent: str, session_id: str, command_id: str | None) -> JsonObject:
     """The notice for an open command when the upstream session stream ends."""
     return {"agent": agent, "session": session_id, "kind": "command_failed", "command_id": command_id,
-            "text": UPSTREAM_ENDED}
+            "text": UPSTREAM_ENDED, "language": BROKER_LANGUAGE}
 
 
 def container_text(event: ContainerEvent) -> str:
@@ -112,7 +113,7 @@ class EventProxy:
 
     def publish(self, agent: str, event: str, body: JsonObject) -> None:
         out = with_agent(agent, body)
-        if event == "notice":
+        if event == "notice" and "language" not in out:
             out["language"] = self.languages.text_language(agent, None, str(out.get("text", "")))
         try:
             self.hub.publish(event, out)
@@ -241,7 +242,12 @@ class EventProxy:
         self.languages.forget(agent, session_id)
 
     def _add_language(self, agent: str, session_id: str, event: str, out: JsonObject) -> None:
-        """Write the language of the free text of a notice or a status. A background result is sticky."""
+        """Write the language of the free text of a notice or a status. A background result is sticky.
+
+        A language that the agent gives stays: the agent knows the language of the texts of its own code.
+        """
+        if "language" in out:
+            return
         if event == "notice":
             out["language"] = self.languages.text_language(agent, session_id, str(out.get("text", "")),
                                                            sticky=out.get("kind") == "background_result")
@@ -282,6 +288,5 @@ class EventProxy:
         finally:
             if state == "working":
                 failed = command_failed(agent, session_id, self.commands.get((agent, session_id)))
-                failed["language"] = self.languages.text_language(agent, session_id, UPSTREAM_ENDED)
                 stream.offer("notice", failed)
             stream.end()
