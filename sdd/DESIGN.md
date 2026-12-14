@@ -111,7 +111,7 @@ flowchart TD
 
 HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each request needs HTTP basic authentication with the API login (section 8.4). All clients use the same login. Section 8.2 gives the schema of each message.
 
-`{agent}` is the name of an agent from the configuration. `{id}` is a session ID that the agent made. `{chat}` is a chat ID that the agent made.
+`{agent}` is the name of an agent from the configuration. `{id}` is a session ID that the agent or its provider made. `{chat}` is a chat ID that the agent made.
 
 | Operation | Description |
 | --- | --- |
@@ -130,7 +130,7 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 | `PUT /agents/{agent}/sessions/{id}/settings` | Body `SessionSettingsRequest`: `model`, `effort`, `instructions`, or more than one of them. `model` and `effort` change the current chat. `instructions` change the session. Answer `Session`. `409` `busy` in the state `working`. `400` `invalid_setting` as for a new chat. |
 | `GET /agents/{agent}/sessions?client={client}&user={user}` | `SessionList`: the sessions of the agent that have this client ID. With `user`: only the sessions of this user. `client` is required, `user` is optional. A `user` that is not a user ID gives `400` `bad_request`. The broker reads all sessions from the agent and filters them. |
 | `GET /agents/{agent}/sessions/{id}` | `Session` with its current `state` and its current chat. The broker reads it from the agent at each call. |
-| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. |
+| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. The deletion is also possible while a command runs: the command continues in the chat, and no stream gives its end. |
 | `GET /agents/{agent}/chats?user={user}` | `ChatList`: the chats of one user. `user` is required. No `user`, or a `user` that is not a user ID, gives `400` `bad_request`. |
 | `DELETE /agents/{agent}/chats/{chat}` | Deletes the chat at the agent. Answer `204` with no body. `409` `chat_in_use` if a session has it as current chat. `404` `not_found` for a chat that does not exist. |
 | `GET /agents/{agent}/sessions/{id}/events` | Session stream (SSE). See "Streams". |
@@ -143,7 +143,8 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 - A session has a client ID, a user, a tool policy, instructions and a state. It has exactly one current chat. The session ID never changes, also when the current chat changes.
 - A chat has a user, a workspace, a model, an effort and a title. It keeps its workspace for its whole life. A chat is the current chat of at most one session.
 - `Session` gives its current chat as a full `Chat`. `Chat` gives `session`: the ID of the session that has it as current chat, or `null`.
-- The current chat changes in three cases: a client selects a chat (`POST .../chat`), the agent starts a new chat for its slash command `/clear`, or the agent starts a new chat after a failed resume ("Failures"). Each time, the session stream gets the event `chat` with the new current chat. A new stream does not get `chat` at its start: a client reads the session for its current chat.
+- The current chat changes in three cases. A client selects a chat (`POST .../chat`). The agent starts a new chat for its slash command `/clear`. The agent starts a new chat after a failed resume ("Failures").
+- Each time, the session stream gets the event `chat` with the new current chat. If the new chat has another state than the last state of the stream, the event `state` follows. A new stream does not get `chat` at its start: a client reads the session for its current chat.
 - After a change, the chat before stays, with `session` `null`. The deletion of a session keeps its chat too.
 - The session stream, the replay of the last reply, the duplicate check of the command ID and the current language ("Text language") belong to the session. A change of the chat does not change them. The replay gives only a reply of the session.
 - The agent stores the sessions and the chats. The broker stores nothing.
@@ -157,7 +158,8 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 - The broker and the agents do not check who the client is and do not check the user. Nothing separates the users on the agent side (section 11).
 - The user root is `<workspace root of the agent>/<user>`. A workspace is one folder directly below the user root. The folder of a chat is `<workspace root of the agent>/<user>/<workspace>`.
 - `workspace` is a path relative to the user root. `/x`, `./x` and `x` mean the folder `x` below the user root. The user root is not a workspace: `/`, `.` and an empty path give `400` `bad_request`.
-- The agent rejects a nested path, a symbolic link, a path that resolves outside the user root, and a name with a first `.` or a control character (`400` `bad_request`).
+- The agent rejects a nested path, a path with `..`, and a name with a first `.` or a control character (`400` `bad_request`). The agent does not remove or trim a character of a name: e.g. `x/` gives `400`.
+- The design of each agent tells if it detects a symbolic link. The provider `opencode` does not detect one (section 6.2.1).
 - With `force`, the agent creates the user root and the workspace folder if they do not exist.
 - The chats of a user are the chats in the workspaces below the user root. A chat in another folder, e.g. a chat of an earlier version directly below the workspace root, is no chat of a user. No list gives it.
 - `Chat` gives `workspace` (the relative form, e.g. `x`) and `workspace_path` (the path that the agent uses).
@@ -243,7 +245,8 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 **Test doubles.** The package `gustaw_agent_broker_client.testing` of the wheel has the verified fake of this API (`FakeBroker`) and its contract suite (`run_broker_contract`). Install it with the extra `testing`, e.g. `gustaw-agent-broker-client[testing]`.
 
 - The fake runs on 127.0.0.1 with TLS. `make_tls_files` makes its key pair, of the kind of the certificate of the broker. The key is a test key.
-- A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does.
+- A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
+- `run_broker_contract` has the parameter `skip`: the names of cases that do not apply to an agent, e.g. `clear_gives_a_new_chat` for the provider `opencode`.
 - The tests of the client library run the contract suite against the fake. The tests of the broker service run it against the broker.
 
 #### 6.1.2 Agent API
@@ -269,7 +272,7 @@ An agent implements this API to work with the provider `agent_api`. HTTP on `127
 Rules for an agent:
 
 - The agent follows the session states and the failures of section 6.1.1.
-- The client library has the contract suite of this API (`gustaw_agent_broker_client.contract`, `run_contract`). An agent runs it against its own code. The tests of the broker run it against their fake agent. The suite makes sessions and chats of the users `contract` and `contract-other` in the workspace `contract`, with `force`.
+- The client library has the contract suite of this API (`gustaw_agent_broker_client.contract`, `run_contract`). An agent runs it against its own code. The tests of the broker run it against their fake agent. The suite makes sessions and chats of the users `contract` and `contract-other` in the workspaces `contract` and `contract-second`, with `force`. A case waits CONTRACT_EVENT_WAIT (10 s) for an event, and for the state `idle` after an interrupt.
 - The agent stores the client ID, the user, the tool policy and the instructions with the session. It stores the user, the workspace, the model and the effort with the chat.
 - The session ID does not change during the life of a session, also when its current chat changes.
 - `DELETE /sessions/{id}` removes only the session. `DELETE /chats/{chat}` removes the stored chat.
@@ -377,11 +380,22 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - The provider follows the session states and the failures of section 6.1.1. It gives no `stopped`: OpenCode continues each session.
 - The provider gives the event `chat` only for a change by a client. It has no failed resume, and it does not see a `/clear` (section 11).
 - The provider makes one change of the sessions and the chats at a time: a new session, a change of the chat, a change of the settings, a command, the deletion of a session or of a chat.
+- A select and a deletion of a chat accept only a chat in the folder of a user, and no child session of OpenCode (`parentID`): else `404` `not_found`.
+- The provider checks only the names of the user and of the workspace. It does not detect a symbolic link at the level of the user root or of the workspace (section 11).
+- A list of OpenCode with more than PAGE_COUNT_MAX (100) pages gives `503` `agent_unavailable`.
+- A list leaves out a chat or a session that does not agree with the schema, with a WARNING in the log.
+- The running command of a chat ends when the chat becomes the current chat of another session or no session. A stream of a `working` chat takes the command ID from the context only if it is the last command of the session.
+- A failed write of `last_command` after an accepted prompt does not refuse the command. The provider keeps the ID in memory and writes a WARNING.
 
 **Session data.** The metadata of the current chat holds the data of the session in `metadata.session`: `id`, `client`, `user`, `tools`, `instructions` (if the client gave them), `instructions_sent`, `last_command` and `selected_at` (the time in ms when the chat became the current chat).
 
 - The provider keeps an index session ID → current chat in memory. It makes the index again from `GET /api/session` at each list, at the first change after its start, and for a session ID that the index does not know.
+- A list replaces the index only if no change started or ended during the list: an older snapshot never replaces a newer change.
+- The decision about the session of a chat (select, deletion) uses the metadata of the chat, read under the lock of the changes.
 - A change of the chat writes the new chat first, then removes the data from the chat before. After a failure between the two writes, two chats can have the data of one session. The chat with the later `selected_at` is the current chat.
+- If the second write fails, the change is done: the session has the new chat, the streams follow it, and the answer is `200`. The log gets a WARNING. The next change removes the old data.
+- The deletion of a session removes its data from each chat that has it.
+- To remove the data, the provider writes `metadata.session` `null`: this works if OpenCode replaces the metadata and if it merges it (section 11).
 - A chat with no valid `metadata.session` has `session` `null`.
 
 **Tools.** OpenCode keeps permission rules for each session. The last rule that matches wins, and the rules of a session come after the rules of the agent. The provider makes the rules of a tool policy:
@@ -480,9 +494,13 @@ sequenceDiagram
 
 1. The client reads the chats of the user, or decides on a new chat.
 2. The client sends `POST .../sessions/{id}/chat` with an existing chat or a new chat.
-3. The agent refuses the change with `409` `busy` while a command runs, with `409` `chat_in_use` for a chat of another session, with `404` `not_found` for a chat that does not exist or belongs to another user, and with `400` `unsupported_tools` if it cannot apply the tool policy of the session to the chat.
+3. The agent refuses the change in these cases:
+   - `409` `busy` while a command runs;
+   - `404` `not_found` for a chat that does not exist or belongs to another user;
+   - `409` `chat_in_use` for a chat of another session;
+   - `400` `unsupported_tools` if it cannot apply the tool policy of the session to the chat.
 4. The agent makes the chat the current chat of the session. The chat before stays with `session` `null`. The session ID, its tool policy and its instructions stay.
-5. Each open session stream of the session gets the event `chat` with the new chat. The next command runs in the new chat.
+5. Each open session stream of the session gets the event `chat` with the new chat. If the state of the new chat is another state, the event `state` follows. The next command runs in the new chat.
 6. The agent starts a new chat in the same way for `/clear` and after a failed resume: steps 4 and 5.
 
 ## 8. Data model
@@ -504,7 +522,7 @@ Changes against the schema of the earlier API of the Claude server:
 | `Session` | New: `id`, `agent`, `client`, `user`, `state`, `tools`, and `chat`: the current chat as a `Chat`. |
 | `Chat`, `ChatList` | New. `Chat`: `id`, `agent`, `user`, `workspace`, `workspace_path`, `model`, `effort`, `title` (string or null), `created_at`, `last_modified`, `session` (string or null). `ChatList`: a list of `Chat`. |
 | `ChatSelectRequest` | New: `chat`, or a new chat with `workspace`, `model`, `effort`, `force` (`oneOf`). |
-| `UserId` | New: 1 to USER_ID_MAX characters of `a-z`, `0-9`, `_`, `-`. |
+| `UserId` | New: 1 to USER_ID_MAX (32) characters of `a-z`, `0-9`, `_`, `-`. |
 | `ChatEvent`, `AgentApiChatEvent` | New: the event `chat` with `session` and `chat` (a `Chat`). `ChatEvent` requires `agent`. |
 | `SessionList` | New: a list of `Session`. |
 | `AgentList`, `AgentResult`, `AgentStatus` | New. `AgentList`: `name`, `provider`, `container_state`, `agent_state` and `version` of each agent. `AgentResult`: `agent`, `container_state`. `AgentStatus`: `uptime_s`, `version`, `open_sessions`. `AgentStatus` replaces `ServerStatus`. |
@@ -629,6 +647,8 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 - The session log route of OpenCode is marked experimental.
 - Not verified: OpenCode 2.4.2 changes the permission rules of an existing session with `PATCH /api/session/{id}` and `permissions`, and `GET /api/session/{id}` gives them. The fake OpenCode of the tests assumes it. No OpenCode server was available for this change. If OpenCode does not apply the rules, the provider refuses each existing chat that does not have the rules of the session with `400` `unsupported_tools` (section 6.2.1). A new chat is not affected.
 - Not verified: OpenCode 2.4.2 starts a new chat for a prompt `/clear`. The provider `opencode` does not see such a change and gives no event `chat` for it.
+- Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
+- Open security point: the provider `opencode` checks only names. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05.
 - No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16)).
 - The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
 - Not verified: the broker with a real agent behind it. The build, the start, the login, the certificate and the event stream are verified in the target environment ([#9](https://github.com/npstash/gustaw_agent_broker/issues/9)).
@@ -667,5 +687,6 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | DEFAULT_MODEL | each agent defines it | — | — | Model in `ModelList`: the starting value of a client |
 | OPENCODE_WORKSPACE_ROOT | `/home/opencode/workspace` | — | `agents.<name>.workspace_root` | The folder of the user roots in the container of OpenCode |
 | USER_ID_MAX | 32 | characters | — | Maximum length of a user ID |
-| CONTRACT_EVENT_WAIT | 10 | s | — | The contract suites: maximum wait for an event of a session stream |
+| CONTRACT_EVENT_WAIT | 10 | s | — | The contract suites: maximum wait for an event of a session stream, and for the state `idle` after an interrupt |
+| PAGE_COUNT_MAX | 100 | pages | — | The provider `opencode`: maximum of pages of `GET /api/session` |
 | DEFAULT_EFFORT | each agent defines it; `auto` for the provider `opencode` | — | — | Effort of a new chat that gives none |
