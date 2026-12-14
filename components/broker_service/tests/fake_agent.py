@@ -336,8 +336,14 @@ class FakeAgent:
         session = self._session(request)
         if session is None:
             return error(404, "not_found", "no session")
-        del self.sessions[request.match_info["id"]]
-        self.close_streams(request.match_info["id"])
+        session_id = str(session["id"])
+        if session["state"] == "working":
+            # The command stops first, as with an interrupt.
+            self.push(session_id, "notice", {"kind": "command_dropped", "command_id": self.last_command.get(session_id),
+                                             "text": "interrupted: the session is deleted"})
+            self.set_state(session_id, "idle")
+        del self.sessions[session_id]
+        self.close_streams(session_id)
         return web.Response(status=204)
 
     async def _command(self, request: web.Request) -> web.Response:

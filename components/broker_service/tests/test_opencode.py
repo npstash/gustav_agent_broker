@@ -5,7 +5,7 @@ import asyncio
 import shlex
 import time
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 
 import pytest
 from fake_opencode import PASSWORD, FakeOpencode
@@ -27,7 +27,7 @@ FOLDER = f"{ROOT}/{USER}/example_project"
 def provider_for(fake: FakeOpencode) -> OpencodeProvider:
     return OpencodeProvider("opencode", fake.url, PASSWORD, 5.0, ROOT,
                             folder_wait=0.5, folder_poll=0.01, model_wait=0.3, model_list_wait=0.3,
-                            model_poll=0.01)
+                            model_poll=0.01, interrupt_wait=0.5, interrupt_poll=0.01)
 
 
 def run(test: Test) -> None:
@@ -985,11 +985,159 @@ def test_a_workspace_name_is_not_trimmed() -> None:
     run(test)
 
 
-def test_the_delete_of_a_working_session_is_allowed_and_keeps_the_chat() -> None:
+def test_the_delete_of_a_working_session_stops_the_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        fake.busy_on_prompt = True              # the turn runs until the interrupt
         sid, chat = await created(provider)
-        busy(fake, chat)
-        await provider.delete_session(sid)
+        cid = str(uuid.uuid4())
+        await provider.send_command(sid, {"id": cid, "text": "hello"})
+        stream = await provider.open_session_stream(sid)
+        events = [event async for event in _until_end(provider, sid, stream)]
+        await stream.close()
+        assert events == [("state", {"session": sid, "state": "working"}),
+                          ("notice", {"session": sid, "kind": "command_dropped", "command_id": cid,
+                                      "text": "interrupted: the session is deleted", "language": "en"}),
+                          ("state", {"session": sid, "state": "idle"})]
+        assert ("POST", f"/api/session/{chat}/interrupt", None) in fake.requests
         assert chat in fake.sessions and metadata(fake, chat).get("session") is None
+        free = await provider.create_session({"client": "example", "user": USER, "chat": chat})
+        assert free["state"] == "idle"
 
     run(test)
+
+
+async def _until_end(provider: OpencodeProvider, sid: str, stream: UpstreamStream) -> AsyncIterator[Event]:
+    """The events of the stream; the deletion of the session starts after the first event."""
+    deleting: asyncio.Task[None] | None = None
+    async for event in stream.events():
+        yield event
+        if deleting is None:
+            deleting = asyncio.create_task(provider.delete_session(sid))
+    if deleting is not None:
+        await deleting
+
+
+def test_a_working_session_whose_turn_does_not_end_is_not_deleted() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        busy(fake, chat)                        # the fake OpenCode does not end the turn at the interrupt
+        with pytest.raises(AgentUnavailableError, match="did not end"):
+            await provider.delete_session(sid)
+        assert chat_of(await provider.get_session(sid)) == chat
+        assert metadata(fake, chat).get("session") is not None
+
+    run(test)
+
+
+# --- Second review: a list inside one change, deleted sessions, cancelled requests --------------
+
+def test_a_list_inside_one_change_does_not_replace_the_index() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        s1, first = await created(provider)
+        create, listed, patch = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        fake.hold_create = create
+        selecting = asyncio.create_task(provider.select_chat(s1, new_chat()))    # waits before the new chat
+        await asyncio.sleep(0.2)
+        fake.hold_list = listed
+        listing = asyncio.create_task(provider.list_chats(USER))     # its snapshot: s1 has the first chat
+        await asyncio.sleep(0.2)
+        fake.hold_list, fake.hold_patch = None, patch
+        create.set()                                 # the new chat and the index; then the release waits
+        await asyncio.sleep(0.2)
+        listed.set()                                 # the list ends inside the change
+        await listing
+        patch.set()
+        fake.hold_create = fake.hold_patch = None
+        second = chat_of(await selecting)
+        s2, _ = await created(provider)
+        with pytest.raises(AgentError) as info:
+            await provider.select_chat(s2, {"chat": second})
+        assert info.value.status == 409 and info.value.body["error"] == "chat_in_use"
+        assert chat_of(await provider.get_session(s1)) == second
+        assert first in fake.sessions
+
+    run(test)
+
+
+def test_a_deleted_session_does_not_come_back_from_a_chat_with_old_data() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        fake.fail_metadata = {first}
+        await provider.select_chat(sid, new_chat())     # the first chat keeps old data of the session
+        await provider.delete_session(sid)              # the write to the first chat fails again
+        assert metadata(fake, first).get("session") is not None
+        assert await provider.list_sessions() == []
+        assert all(c["session"] is None for c in await provider.list_chats(USER))
+        with pytest.raises(AgentError) as info:
+            await provider.get_session(sid)
+        assert info.value.status == 404
+        fake.fail_metadata = set()
+        await created(provider)                          # the next change removes the old data
+        assert metadata(fake, first).get("session") is None
+        await provider.list_chats(USER)
+        assert sid not in provider._deleted             # no chat carries the ID: the set does not grow
+
+    run(test)
+
+
+def test_a_cancelled_change_of_the_chat_ends_with_the_stream_on_the_new_chat() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, _ = await created(provider)
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        patch = asyncio.Event()
+        fake.hold_patch = patch                          # the release of the old chat waits
+        selecting = asyncio.create_task(provider.select_chat(sid, new_chat()))
+        await asyncio.sleep(0.2)
+        selecting.cancel()                               # the client went away
+        with pytest.raises(asyncio.CancelledError):
+            await selecting
+        patch.set()
+        fake.hold_patch = None
+        await take(events, stream.events(), 2)
+        await stream.close()
+        current = chat_of(await provider.get_session(sid))
+        name, body = events[1]
+        chat = body.get("chat")
+        assert name == "chat" and isinstance(chat, dict) and chat.get("id") == current
+
+    run(test)
+
+
+def test_a_cancelled_delete_of_a_session_ends_its_stream() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        patch = asyncio.Event()
+        fake.hold_patch = patch
+        deleting = asyncio.create_task(provider.delete_session(sid))
+        await asyncio.sleep(0.2)
+        deleting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await deleting
+        patch.set()
+        fake.hold_patch = None
+        rest = [event async for event in stream.events()]
+        await stream.close()
+        assert rest == [] and metadata(fake, chat).get("session") is None
+        with pytest.raises(AgentError):
+            await provider.get_session(sid)
+
+    run(test)
+
+
+def test_a_chat_whose_release_fails_gives_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        fake.fail_metadata = {first}
+        await provider.select_chat(sid, new_chat())
+        for _ in range(3):
+            await provider.send_command(sid, {"id": str(uuid.uuid4()), "text": "x"})
+            await provider.interrupt(sid)
+
+    with caplog.at_level("WARNING", logger="agent_broker"):
+        run(test)
+    assert len([r for r in caplog.records if "old session data of the chat" in r.getMessage()]) == 1

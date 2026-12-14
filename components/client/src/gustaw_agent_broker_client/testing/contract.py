@@ -550,6 +550,22 @@ async def command_and_interrupt(broker: BrokerUnderTest) -> None:
     expect(checked("SessionResult", body).get("session_state") == "idle", "an interrupt does not give the state idle")
 
 
+async def delete_of_a_working_session(broker: BrokerUnderTest) -> None:
+    session = await broker.new_session()
+    session_id = str(session["id"])
+    chat_id = str(session_chat(session)["id"])
+    code, _ = await broker.call("POST", f"/agents/{broker.agent}/sessions/{session_id}/commands",
+                           {"id": str(uuid.uuid4()), "text": "contract", "mode": "text"})
+    expect(code == 202, f"a command gave {code}, not 202")
+    code, _ = await broker.call("DELETE", f"/agents/{broker.agent}/sessions/{session_id}")
+    expect(code == 204, f"DELETE of a working session gave {code}, not 204")
+    listed = await broker.chat(broker.user, chat_id)
+    expect(listed is not None and listed.get("session") is None, "the chat of a deleted working session names a session")
+    code, body = await broker.call("POST", f"/agents/{broker.agent}/sessions", {"client": "contract", "user": broker.user, "chat": chat_id})
+    expect(code == 201, f"a new session with the chat of a deleted working session gave {code}, not 201")
+    expect(checked("Session", body).get("state") == "idle", "the chat of a deleted working session still runs a command")
+
+
 BROKER_CASES: dict[str, BrokerCase] = {
     "wrong_login": wrong_login,
     "agent_list": agent_list,
@@ -577,6 +593,7 @@ BROKER_CASES: dict[str, BrokerCase] = {
     "duplicate_command": duplicate_command,
     "clear_gives_a_new_chat": clear_gives_a_new_chat,
     "chat_keeps_its_workspace": chat_keeps_its_workspace,
+    "delete_of_a_working_session": delete_of_a_working_session,
 }
 
 

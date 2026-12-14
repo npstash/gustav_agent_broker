@@ -636,6 +636,28 @@ def test_open_command_is_forgotten_after_its_reply_and_after_delete(in_tmp: Path
     run(test, in_tmp, store)
 
 
+def test_delete_of_a_working_session_drops_the_command(in_tmp: Path, store: CredentialStore) -> None:
+    async def test(rig: Rig) -> None:
+        session_id = rig.agent.add_session()
+        async with rig.client() as bc:
+            sc = bc.session("claude", session_id)
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            command_id = uuid.uuid4()
+            await sc.send_command(command_id, "work")
+            assert isinstance(await next_item(items), abc_.StateEvent)    # working
+            await bc.delete_session("claude", session_id)
+            dropped = await next_item(items)
+            assert isinstance(dropped, abc_.NoticeEvent)
+            assert (dropped.kind, dropped.command_id) == (abc_.NoticeKind.COMMAND_DROPPED, str(command_id))
+            idle = await next_item(items)
+            assert isinstance(idle, abc_.StateEvent) and idle.state is abc_.SessionState.IDLE
+            with pytest.raises(abc_.SessionGoneError):
+                await next_item(items)
+            assert rig.broker.proxy.commands == {}
+    run(test, in_tmp, store)
+
+
 def test_client_that_goes_away_closes_the_upstream_stream(in_tmp: Path, store: CredentialStore) -> None:
     async def test(rig: Rig) -> None:
         session_id = rig.agent.add_session()

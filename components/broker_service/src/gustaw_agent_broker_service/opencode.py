@@ -24,7 +24,7 @@ import shlex
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
@@ -57,6 +57,10 @@ FOLDER_POLL_S = 0.1
 MODEL_WAIT_S = 30.0
 MODEL_LIST_WAIT_S = 10.0
 MODEL_POLL_S = 0.5
+# The deletion of a working session: the maximum wait for the end of the interrupted turn, and the interval of the
+# checks of the state.
+INTERRUPT_WAIT_S = 10.0
+INTERRUPT_POLL_S = 0.1
 SESSION = "session"         # chat metadata: the data of the broker session that has the chat as its current chat
 SESSION_PREFIX = "bs_"      # the start of a session ID that the provider makes
 OWN_LANGUAGE = "en"         # the language of each status text that the provider writes itself
@@ -307,7 +311,8 @@ class OpencodeProvider(AgentProvider):
     def __init__(self, agent: str, url: str, password: str, request_timeout: float, workspace_root: str,
                  reply_replay: float = 600.0, folder_wait: float = FOLDER_WAIT_S,
                  folder_poll: float = FOLDER_POLL_S, model_wait: float = MODEL_WAIT_S,
-                 model_list_wait: float = MODEL_LIST_WAIT_S, model_poll: float = MODEL_POLL_S):
+                 model_list_wait: float = MODEL_LIST_WAIT_S, model_poll: float = MODEL_POLL_S,
+                 interrupt_wait: float = INTERRUPT_WAIT_S, interrupt_poll: float = INTERRUPT_POLL_S):
         self._agent = agent
         self._url = URL(url.rstrip("/"))
         self._auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
@@ -318,6 +323,8 @@ class OpencodeProvider(AgentProvider):
         self._model_wait = model_wait
         self._model_list_wait = model_list_wait
         self._model_poll = model_poll
+        self._interrupt_wait = interrupt_wait
+        self._interrupt_poll = interrupt_poll
         self._reply_replay = reply_replay
         self._session: aiohttp.ClientSession | None = None
         self._started = time.monotonic()
@@ -333,6 +340,11 @@ class OpencodeProvider(AgentProvider):
         # Chats that still have the data of a session that has another current chat, e.g. after a failed write.
         # The next locked change removes the data.
         self._losers: set[str] = set()
+        # The chats in ``_losers`` whose failed write has a WARNING in the log: one WARNING until the write works.
+        self._warned: set[str] = set()
+        # The IDs of deleted sessions that a chat can still carry after a failed write. A snapshot never makes such
+        # a session again. An ID leaves the set when no chat carries it any more.
+        self._deleted: set[str] = set()
         # The ID of the last command of each session, also if OpenCode did not store it.
         self._last_commands: dict[str, str] = {}
         # The open session streams of each session: a change of the chat moves them to the new chat.
@@ -527,7 +539,7 @@ class OpencodeProvider(AgentProvider):
         another chat for that session: then the chat has old data of the session.
         """
         data = session_data(meta=_meta(info))
-        if data is None:
+        if data is None or data.id in self._deleted:
             return None
         chosen = (self._current if current is None else current).get(data.id)
         return data.id if chosen is None or chosen == info.get("id") else None
@@ -588,18 +600,20 @@ class OpencodeProvider(AgentProvider):
         """
         before = self._changes
         items = await self._list_all()
-        current, losers = self._snapshot(items=items)
+        current, losers, carried = self._snapshot(items=items)
         if self._changes == before:
             self._current = current
             self._losers |= losers
+            self._deleted &= carried
             self._indexed = True
         return items, current
 
-    def _snapshot(self, items: list[JsonObject]) -> tuple[dict[str, str], set[str]]:
-        """The current chat of each session, from the metadata of the chats, and the chats with old session data.
+    def _snapshot(self, items: list[JsonObject]) -> tuple[dict[str, str], set[str], set[str]]:
+        """The current chat of each session, the chats with old session data, and the session IDs that chats carry.
 
         Two chats with the data of one session can stay after a failure between the two writes of a change of the
-        chat: the chat that became the current chat last wins.
+        chat: the chat that became the current chat last wins. Each chat with the data of a deleted session has old
+        session data.
         """
         chosen: dict[str, tuple[float, str]] = {}
         carriers: list[tuple[str, str]] = []
@@ -608,13 +622,19 @@ class OpencodeProvider(AgentProvider):
             if data is None or self._place(info=item) is None:
                 continue
             carriers.append((data.id, str(item.get("id"))))
+            if data.id in self._deleted:
+                continue
             if data.id not in chosen or chosen[data.id][0] <= data.selected_at:
                 chosen[data.id] = (data.selected_at, str(item.get("id")))
         current = {sid: chat for sid, (_, chat) in chosen.items()}
-        return current, {chat for sid, chat in carriers if current[sid] != chat}
+        return (current, {chat for sid, chat in carriers if current.get(sid) != chat},
+                {sid for sid, _ in carriers})
 
     def _changed(self) -> None:
-        """Mark the start or the end of a locked change. A list that overlaps it does not replace the index."""
+        """Mark the start, the end and each write of the index of a locked change.
+
+        A list that overlaps a mark does not replace the index: its snapshot can be older than the change.
+        """
         self._changes += 1
 
     async def _release_losers(self) -> None:
@@ -623,16 +643,26 @@ class OpencodeProvider(AgentProvider):
             try:
                 info = await self._info(chat_id)
                 data = session_data(meta=_meta(info))
-                if data is not None and self._current.get(data.id) != chat_id:
+                if data is not None and (data.id in self._deleted or self._current.get(data.id) != chat_id):
                     await self._release_chat(info=info)
-            except AgentError as exc:
-                if exc.status != 404:
-                    log.warning("%s: the old session data of the chat %s stays: %s", self._agent, chat_id, exc)
+            except (AgentError, AgentUnavailableError) as exc:
+                if not isinstance(exc, AgentError) or exc.status != 404:
+                    if chat_id not in self._warned:
+                        log.warning("%s: the old session data of the chat %s stays: %s", self._agent, chat_id, exc)
+                        self._warned.add(chat_id)
                     continue
-            except AgentUnavailableError as exc:
-                log.warning("%s: the old session data of the chat %s stays: %s", self._agent, chat_id, exc)
-                continue
             self._losers.discard(chat_id)
+            self._warned.discard(chat_id)
+
+    async def _complete[T](self, work: Coroutine[object, object, T]) -> T:
+        """Run a change to its end, also if the request is cancelled, e.g. by a client that goes away.
+
+        A change that stops between its writes leaves the session on a new chat with streams on the old chat.
+        """
+        task = asyncio.ensure_future(work)
+        # The result of a task whose caller was cancelled: read it, so that no error stays unread.
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return await asyncio.shield(task)
 
     async def _begin_change(self) -> None:
         """The start of a locked change: the index is known and has no chat with old session data."""
@@ -747,19 +777,23 @@ class OpencodeProvider(AgentProvider):
                            instructions=instructions if isinstance(instructions, str) else None,
                            selected_at=_now_ms())
         place = None if "chat" in request else await self._new_chat_folder(user=user, request=request)
+        return await self._complete(self._create(request=request, data=data, place=place))
+
+    async def _create(self, request: JsonObject, data: SessionData, place: tuple[str, str] | None) -> JsonObject:
         async with self._lock:
             await self._begin_change()
             try:
                 if place is None:
-                    info = await self._own_chat(chat_id=str(request["chat"]), user=user)
+                    info = await self._own_chat(chat_id=str(request["chat"]), user=data.user)
                     await self._take_chat(info=info, data=data)
                     chat_id = str(info.get("id"))
                 else:
                     chat_id = await self._create_chat(path=place[1], model=str(request["model"]), data=data)
                 self._current[data.id] = chat_id
+                self._changed()
             finally:
                 self._changed()
-            log.info("Session %s of %s created with the chat %s", data.id, user, chat_id)
+            log.info("Session %s of %s created with the chat %s", data.id, data.user, chat_id)
             return self._session_body(info=await self._info(chat_id), data=data)
 
     async def list_sessions(self) -> list[JsonObject]:
@@ -794,19 +828,26 @@ class OpencodeProvider(AgentProvider):
         return self._session_body(info=info, data=data)
 
     async def delete_session(self, session_id: str) -> None:
-        """Remove the session data from each chat that has it. A command that runs continues in the chat."""
+        """Stop the command that runs, then remove the session data from each chat that has it."""
+        await self._complete(self._delete_session(session_id=session_id))
+
+    async def _delete_session(self, session_id: str) -> None:
         async with self._lock:
             await self._begin_change()
             try:
                 info, _ = await self._find(session_id=session_id)
                 current = str(info.get("id"))
+                if _state(info) == "working":
+                    info = await self._stop_turn(session_id=session_id, chat_id=current)
                 await self._release_chat(info=info)
+                # From now on no snapshot makes the session again, also if a chat still carries its data.
+                self._deleted.add(session_id)
                 self._current.pop(session_id, None)
+                self._changed()
                 self._last_commands.pop(session_id, None)
                 self._running.end(current)
                 # Other chats with old data of the session: else a list makes the deleted session again.
                 items, _ = await self._all_chats()
-                self._current.pop(session_id, None)
                 for item in items:
                     data = session_data(meta=_meta(item))
                     if data is not None and data.id == session_id and str(item.get("id")) != current:
@@ -823,6 +864,35 @@ class OpencodeProvider(AgentProvider):
         if _state(info) == "working":
             raise _busy()
         place = None if "chat" in request else await self._new_chat_folder(user=data.user, request=request)
+        return await self._complete(self._select(session_id=session_id, request=request, place=place))
+
+    async def _stop_turn(self, session_id: str, chat_id: str) -> JsonObject:
+        """Interrupt the turn of a chat and wait up to INTERRUPT_WAIT for its end. Give the chat after the end.
+
+        The open streams of the session give ``notice`` ``command_dropped`` for the running command, if they did not
+        give its end yet. Raise AgentUnavailableError if the interrupt fails or the turn does not end.
+        """
+        try:
+            await self._call("POST", f"/api/session/{quote(chat_id, safe='')}/interrupt")
+        except AgentError as exc:
+            raise AgentUnavailableError(f"{self._agent}: the interrupt of the chat {chat_id} failed: {exc}") from None
+        end = time.monotonic() + self._interrupt_wait
+        while True:
+            info = await self._info(chat_id)
+            if _state(info) != "working":
+                break
+            if time.monotonic() >= end:
+                raise AgentUnavailableError(
+                    f"{self._agent}: the turn of the chat {chat_id} did not end in {self._interrupt_wait} s")
+            await asyncio.sleep(self._interrupt_poll)
+        command = self._running.get(chat_id)
+        if command is not None:
+            for stream in self._streams.get(session_id, set()):
+                stream.drop(command=command)
+            self._running.end(chat_id, command)
+        return info
+
+    async def _select(self, session_id: str, request: JsonObject, place: tuple[str, str] | None) -> JsonObject:
         async with self._lock:
             await self._begin_change()
             try:
@@ -842,6 +912,7 @@ class OpencodeProvider(AgentProvider):
                     chat_id = await self._create_chat(path=place[1], model=str(request["model"]), data=moved)
                 # The new chat has the data now: the change is done, also if the next write fails.
                 self._current[session_id] = chat_id
+                self._changed()
                 self._running.end(old_id)
                 try:
                     await self._release_chat(info=info)
@@ -1084,6 +1155,17 @@ class OpencodeStream(UpstreamStream):
         if state != self._state:
             self._pending.append(("state", {"session": self._session, "state": state}))
             self._state = state
+        self._wake.set()
+
+    def drop(self, command: str) -> None:
+        """Give ``notice`` ``command_dropped`` for the command and the state idle, e.g. before a deletion."""
+        if self._session is None:
+            return
+        self._pending.append(("notice", {"session": self._session, "kind": "command_dropped", "command_id": command,
+                                         "text": "interrupted: the session is deleted", "language": OWN_LANGUAGE}))
+        self._pending.append(("state", {"session": self._session, "state": "idle"}))
+        self._state = "idle"
+        self._command = None
         self._wake.set()
 
     def finish(self) -> None:

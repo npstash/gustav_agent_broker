@@ -512,6 +512,22 @@ async def model_is_required(agent: Agent) -> None:
     expect_error(code, body, 400, "bad_request", "a session with no model")
 
 
+async def delete_of_a_working_session(agent: Agent) -> None:
+    session = await agent.new_session()
+    session_id = str(session["id"])
+    chat_id = str(session_chat(session)["id"])
+    code, _ = await agent.call("POST", f"/sessions/{session_id}/commands",
+                           {"id": str(uuid.uuid4()), "text": "contract", "mode": "text"})
+    expect(code == 202, f"a command gave {code}, not 202")
+    code, _ = await agent.call("DELETE", f"/sessions/{session_id}")
+    expect(code == 204, f"DELETE of a working session gave {code}, not 204")
+    listed = await agent.chat(agent.user, chat_id)
+    expect(listed is not None and listed.get("session") is None, "the chat of a deleted working session names a session")
+    code, body = await agent.call("POST", f"/sessions", {"client": "contract", "user": agent.user, "chat": chat_id})
+    expect(code == 201, f"a new session with the chat of a deleted working session gave {code}, not 201")
+    expect(checked("Session", body).get("state") == "idle", "the chat of a deleted working session still runs a command")
+
+
 CASES: dict[str, Case] = {
     "models_and_efforts": models_and_efforts,
     "session_settings": session_settings,
@@ -539,6 +555,7 @@ CASES: dict[str, Case] = {
     "settings_change_the_model_of_the_current_chat": settings_change_the_model_of_the_current_chat,
     "duplicate_after_a_chat_change": duplicate_after_a_chat_change,
     "chat_keeps_its_workspace": chat_keeps_its_workspace,
+    "delete_of_a_working_session": delete_of_a_working_session,
 }
 
 

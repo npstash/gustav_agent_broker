@@ -898,6 +898,14 @@ def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
             broker.change_chat(session_id=sc.session_id, chat_id=other)
             event = await next_item(items)
             assert isinstance(event, abc_.ChatEvent) and event.chat.id == other
+            working = uuid.uuid4()
+            await sc.send_command(working, "work")
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await bc.delete_session("claude", sc.session_id)
+            dropped = await next_item(items)
+            assert isinstance(dropped, abc_.NoticeEvent) and dropped.command_id == str(working)
+            assert dropped.kind is abc_.NoticeKind.COMMAND_DROPPED
+            assert isinstance(await next_item(items), abc_.StateEvent)
             await sc.close()
     run(test, tls)
 

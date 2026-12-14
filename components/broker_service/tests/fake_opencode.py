@@ -55,6 +55,9 @@ class FakeOpencode:
         self.fail_metadata: set[str] = set()
         # GET /api/session takes its snapshot, then waits for this event before it answers.
         self.hold_list: asyncio.Event | None = None
+        # POST /api/session and each PATCH /api/session/{id} wait for these events before they act.
+        self.hold_create: asyncio.Event | None = None
+        self.hold_patch: asyncio.Event | None = None
         # GET /api/event waits for this event before it answers.
         self.hold_events: asyncio.Event | None = None
         # GET /api/session gives a next cursor on each page.
@@ -124,6 +127,8 @@ class FakeOpencode:
         return web.json_response({"location": {"directory": "/w"}, "data": default})
 
     async def _create(self, request: web.Request) -> web.Response:
+        if self.hold_create is not None:
+            await self.hold_create.wait()
         body = request["body"]
         assert isinstance(body, dict)
         self._next += 1
@@ -153,6 +158,8 @@ class FakeOpencode:
             web.json_response({}, status=404)
 
     async def _patch(self, request: web.Request) -> web.Response:
+        if self.hold_patch is not None:
+            await self.hold_patch.wait()
         found = self._found(request)
         body = request["body"]
         if found is None or not isinstance(body, dict):
