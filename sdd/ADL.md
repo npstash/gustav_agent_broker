@@ -114,3 +114,28 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261213-01 Nestor d06c4d695f82 An agent can give the language of a status or a notice for a text of its own code; the broker keeps it and detects only a text with no language
 - 20261213-02 Nestor 803ac6c17072 A client can give instructions for the agent with a new session and in the session settings; the agent keeps them with the session and applies them only when they differ
 - 20261213-03 Nestor 803ac6c17072 The provider opencode puts the instructions of the client in front of the first command of a session, and again after a change
+- 20261214-01 Nestor 1d15adf26fd2 A session is the work of one client and one user with one agent and has exactly one current chat; a chat is a stored chat of one user in one workspace with its model and effort; the session keeps its ID, its tool policy and its instructions when the current chat changes; this replaces "a session is a stored chat of one agent"
+- 20261214-02 Nestor 1d15adf26fd2 A user ID is 1 to 32 characters of a-z, 0-9, _ and -; the client names the user in each call that needs one; the broker and the agents do not check the client or the user; nothing separates the users on the agent side until each user has an own agent container
+- 20261214-03 Nestor 1d15adf26fd2 The folder of a chat is <workspace root of the agent>/<user>/<workspace>; a workspace is one folder below the user root; the user root is not a workspace; force makes the user root and the workspace folder
+- 20261214-04 Nestor 1d15adf26fd2 A chat is the current chat of at most one session: the select of a chat of another session, a new session with it and its deletion give 409 chat_in_use; a chat of another user gives the same 404 as a chat that does not exist
+- 20261214-05 Nestor 1d15adf26fd2 A client selects an existing chat of the user or a new chat as the current chat of a session; the deletion of a session keeps its chat; a client deletes a chat with DELETE /agents/{agent}/chats/{chat}
+- 20261214-06 Nestor 1d15adf26fd2 The session stream gets the event chat with the new current chat at each change: a select by a client, /clear of the agent, a new chat after a failed resume; not at the start of a stream; the stream, the replay, the duplicate check of the command ID and the language stay with the session
+- 20261214-07 Nestor 1d15adf26fd2 Provider opencode: a chat is a session of OpenCode; the provider makes the broker session ID; the session data is in the metadata of the current chat and moves with it
+- 20261214-08 Opus-5.5 1d15adf26fd2 Provider opencode: the provider keeps an index session -> current chat in memory and makes it again from GET /api/session
+- 20261214-09 Opus-5.5 1d15adf26fd2 A user ID that is not valid gives 400 bad_request; the deletion of a chat needs no user
+- 20261214-10 Opus-5.5 1d15adf26fd2 Provider opencode: the folder of a chat gives its user and its workspace, not its metadata; a chat of another tool in a workspace of a user is a chat of the user
+- 20261214-11 Nestor 1d15adf26fd2 The change to a chat is refused when the tool policy of the session cannot be applied to the chat
+- 20261214-12 Opus-5.5 1d15adf26fd2 Provider opencode: an existing chat gets the permission rules of the tool policy of the session with PATCH; if the chat does not have the rules afterwards, the provider refuses it with 400 unsupported_tools
+- 20261214-13 Opus-5.5 1d15adf26fd2 Provider opencode: the ID of the last command stays in the session data; the replay at the start of a stream gives only a turn that ended after the chat became the current chat of the session
+- 20261214-14 Opus-5.5 2e2d4ce4d489 After the event chat, the session stream gets the event state if the new chat has another state than the last state of the stream
+- 20261214-15 Opus-5.5 667c8fbf72ac The deletion of a session in the state working first stops the command as an interrupt does, with notice command_dropped on the session stream; then the session is removed and its chat holds no running command
+- 20261214-16 Opus-5.5 2e2d4ce4d489 A workspace name is not trimmed: x/ and a name with a control character give 400
+- 20261214-17 Opus-5.5 2e2d4ce4d489 Provider opencode: a list replaces the index only if no locked change started or ended during the list
+- 20261214-18 Opus-5.5 2e2d4ce4d489 Provider opencode: a failed removal of the old session data does not refuse a change of the chat; the next change removes the old data
+- 20261214-19 Opus-5.5 2e2d4ce4d489 Provider opencode: the removal of the session data writes metadata.session null
+- 20261214-20 Opus-5.5 2e2d4ce4d489 Provider opencode: a list of more than 100 pages of GET /api/session gives 503 agent_unavailable
+- 20261214-21 Opus-5.5 2e2d4ce4d489 Provider opencode: a chat outside a user folder or a child session cannot be selected or deleted
+- 20261214-22 Opus-5.5 667c8fbf72ac Provider opencode: each write of the index in a locked change also marks the change, so a list that reads before the write does not replace the index after it
+- 20261214-23 Opus-5.5 667c8fbf72ac Provider opencode: a chat with data of a deleted session never makes the session again; the next change removes the data
+- 20261214-24 Opus-5.5 667c8fbf72ac Provider opencode: a change of the chat, a new session with an existing chat and the deletion of a session run to their end also when the request is cancelled
+- 20261214-25 Opus-5.5 667c8fbf72ac Provider opencode: the deletion of a working session interrupts the turn and waits up to INTERRUPT_WAIT for its end; else it gives 503 agent_unavailable and keeps the session

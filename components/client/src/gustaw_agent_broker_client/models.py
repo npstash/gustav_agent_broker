@@ -66,6 +66,7 @@ class ErrorCode(enum.StrEnum):
     AGENT_UNAVAILABLE = "agent_unavailable"
     INVALID_SETTING = "invalid_setting"
     UNSUPPORTED_TOOLS = "unsupported_tools"
+    CHAT_IN_USE = "chat_in_use"
 
 
 class StatusKind(enum.StrEnum):
@@ -128,19 +129,64 @@ class ToolPolicy:
 
 
 @dataclass(frozen=True)
-class Session:
+class NewChat:
+    """A new chat in a workspace below the user root. Without ``effort``: the DEFAULT_EFFORT of the agent.
+
+    ``force`` makes the user root and the workspace folder if they do not exist.
+    """
+
+    workspace: str
+    model: str
+    effort: str | None = None
+    force: bool = False
+
+    def to_json(self) -> JsonObject:
+        body: JsonObject = {"workspace": self.workspace, "model": self.model, "force": self.force}
+        if self.effort is not None:
+            body["effort"] = self.effort
+        return body
+
+
+@dataclass(frozen=True)
+class ExistingChat:
+    """An existing chat of the user, by its ID."""
+
+    chat: str
+
+    def to_json(self) -> JsonObject:
+        return {"chat": self.chat}
+
+
+# The chat of a new session or the new current chat of a session.
+type ChatChoice = NewChat | ExistingChat
+
+
+@dataclass(frozen=True)
+class Chat:
+    """A stored chat of one user in one workspace. ``session``: the session that has it as current chat, or None."""
     id: str
     agent: str
-    client: str | None
+    user: str
     workspace: str
     workspace_path: str
-    state: SessionState
+    model: str
+    effort: str
     title: str | None
     created_at: datetime.datetime
     last_modified: datetime.datetime
-    model: str
-    effort: str
+    session: str | None
+
+
+@dataclass(frozen=True)
+class Session:
+    """A session of one client and one user. ``chat`` is its current chat."""
+    id: str
+    agent: str
+    client: str
+    user: str
+    state: SessionState
     tools: ToolPolicy
+    chat: Chat
 
 
 @dataclass(frozen=True)
@@ -158,7 +204,7 @@ class ModelList:
 @dataclass(frozen=True)
 class EffortList:
     efforts: tuple[str, ...]
-    default: str  # DEFAULT_EFFORT of the agent: the effort of a session that gives none
+    default: str  # DEFAULT_EFFORT of the agent: the effort of a new chat that gives none
 
 
 @dataclass(frozen=True)
@@ -222,6 +268,14 @@ class LogEvent:
 
 
 @dataclass(frozen=True)
+class ChatEvent:
+    """The new current chat of a session."""
+    agent: str
+    session: str
+    chat: Chat
+
+
+@dataclass(frozen=True)
 class InvalidEvent:
     """An event of a stream that does not agree with the schema. The stream continues."""
     event: str
@@ -229,10 +283,10 @@ class InvalidEvent:
     error: MessageError
 
 
-type SessionEvent = StateEvent | StatusEvent | ReplyEvent | NoticeEvent
+type SessionEvent = StateEvent | StatusEvent | ReplyEvent | NoticeEvent | ChatEvent
 type BrokerEvent = NoticeEvent | LogEvent
 
-SESSION_EVENTS: frozenset[str] = frozenset({"state", "status", "reply", "notice"})
+SESSION_EVENTS: frozenset[str] = frozenset({"state", "status", "reply", "notice", "chat"})
 BROKER_EVENTS: frozenset[str] = frozenset({"notice", "log"})
 
 
@@ -296,13 +350,18 @@ def _tools(item: JsonObject) -> ToolPolicy:
                       deny=_names(tools.get("deny"), "tools.deny"))
 
 
+def _chat(item: JsonObject) -> Chat:
+    return Chat(
+        id=_str(item, "id"), agent=_str(item, "agent"), user=_str(item, "user"), workspace=_str(item, "workspace"),
+        workspace_path=_str(item, "workspace_path"), model=_str(item, "model"), effort=_str(item, "effort"),
+        title=_opt_str(item, "title"), created_at=_time(item, "created_at"),
+        last_modified=_time(item, "last_modified"), session=_opt_str(item, "session"))
+
+
 def _session(item: JsonObject) -> Session:
     return Session(
-        id=_str(item, "id"), agent=_str(item, "agent"), client=_opt_str(item, "client"),
-        workspace=_str(item, "workspace"), workspace_path=_str(item, "workspace_path"),
-        state=SessionState(_str(item, "state")), title=_opt_str(item, "title"),
-        created_at=_time(item, "created_at"), last_modified=_time(item, "last_modified"),
-        model=_str(item, "model"), effort=_str(item, "effort"), tools=_tools(item))
+        id=_str(item, "id"), agent=_str(item, "agent"), client=_str(item, "client"), user=_str(item, "user"),
+        state=SessionState(_str(item, "state")), tools=_tools(item), chat=_chat(_object("chat", item.get("chat"))))
 
 
 def _items(body: JsonObject, key: str) -> list[JsonObject]:
@@ -344,6 +403,14 @@ def parse_session_list(body: JsonValue) -> list[Session]:
     return [_session(item) for item in _items(_checked("SessionList", body), "sessions")]
 
 
+def parse_chat(body: JsonValue) -> Chat:
+    return _chat(_checked("Chat", body))
+
+
+def parse_chat_list(body: JsonValue) -> list[Chat]:
+    return [_chat(item) for item in _items(_checked("ChatList", body), "chats")]
+
+
 def parse_model_list(body: JsonValue) -> ModelList:
     checked = _checked("ModelList", body)
     return ModelList(models=tuple(ModelInfo(id=_str(item, "id"), name=_str(item, "name"))
@@ -373,7 +440,7 @@ def parse_error(body: JsonValue) -> tuple[ErrorCode, str] | None:
     return ErrorCode(_str(checked, "error")), _str(checked, "message")
 
 
-def parse_event(event: str, body: JsonValue) -> StateEvent | StatusEvent | ReplyEvent | NoticeEvent | LogEvent:
+def parse_event(event: str, body: JsonValue) -> StateEvent | StatusEvent | ReplyEvent | NoticeEvent | LogEvent | ChatEvent:
     """Make the typed object of a checked event body. ``event`` is the SSE event type."""
     checked = _object(event, messages.validate_event(event, body))
     agent = _str(checked, "agent")
@@ -389,6 +456,8 @@ def parse_event(event: str, body: JsonValue) -> StateEvent | StatusEvent | Reply
     if event == "reply":
         return ReplyEvent(agent=agent, session=_str(checked, "session"), command_id=_str(checked, "command_id"),
                           message=_str(checked, "message"), language=_str(checked, "language"))
+    if event == "chat":
+        return ChatEvent(agent=agent, session=_str(checked, "session"), chat=_chat(_object("chat", checked.get("chat"))))
     if event == "notice":
         return NoticeEvent(agent=agent, session=_opt_str(checked, "session"), kind=NoticeKind(_str(checked, "kind")),
                            command_id=_opt_str(checked, "command_id"), text=_str(checked, "text"),

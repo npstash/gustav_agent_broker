@@ -23,6 +23,7 @@ EVENT_SCHEMAS = {
     "reply": "ReplyEvent",
     "notice": "NoticeEvent",
     "log": "LogEvent",
+    "chat": "ChatEvent",
 }
 # The events of the agent API (from an agent to the broker). The field ``agent`` is optional.
 AGENT_EVENT_SCHEMAS = {event: "AgentApi" + name for event, name in EVENT_SCHEMAS.items()}
@@ -128,6 +129,15 @@ def validate_agent_event[T](event: str, body: T) -> T:
     if event not in AGENT_EVENT_SCHEMAS:
         raise MessageError(f"unknown event type '{event}'")
     return validate(AGENT_EVENT_SCHEMAS[event], body)
+
+
+def is_user_id(value: str) -> bool:
+    """True for a valid user ID (``UserId``)."""
+    try:
+        validate("UserId", value)
+    except MessageError:
+        return False
+    return True
 
 
 def error_body(error: str, message: str) -> JsonObject:

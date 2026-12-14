@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gustaw-agent-broker-client"
-version = "0.0.3"
+version = "0.1.0"
 description = "The client library, the message schema, the contract suites and the verified fake of the Agent Broker."
 requires-python = ">=3.12"
 dependencies = [

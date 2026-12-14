@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from pathlib import Path
 
+import aiohttp
 import pytest
 
 import gustaw_agent_broker_client as abc_
@@ -136,23 +137,26 @@ def test_models_efforts_tools_and_settings(tls: TlsFiles) -> None:
             efforts = await bc.list_efforts("claude")
             assert efforts.default == "medium" and "high" in efforts.efforts
             policy = abc_.ToolPolicy(allow=("WebSearch", "WebFetch"))
-            sc = await bc.create_session("claude", "x", "sonnet", "high", policy)
-            assert last_request(broker).body == {"client": "client-1", "workspace": "x", "force": False,
-                                                 "model": "sonnet", "effort": "high",
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="sonnet", effort="high"),
+                                         tools=policy)
+            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "x",
+                                                 "force": False, "model": "sonnet", "effort": "high",
                                                  "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}}
-            assert sc.created is not None and sc.created.tools == policy and sc.created.effort == "high"
+            assert sc.created is not None and sc.created.tools == policy and sc.created.chat.effort == "high"
             changed = await sc.set_settings(model="opus")
             assert last_request(broker).body == {"model": "opus"}
-            assert changed.model == "opus" and changed.effort == "high"
+            assert changed.chat.model == "opus" and changed.chat.effort == "high"
+            assert changed.chat.id == sc.created.chat.id
             with pytest.raises(abc_.MessageError):
                 await sc.set_settings()
             await sc.set_settings(instructions="Speak long.")
             assert last_request(broker).body == {"instructions": "Speak long."}
             assert broker.instructions[sc.session_id] == "Speak long."
             await sc.close()
-            spoken = await bc.create_session("claude", "x", "opus", instructions="Speak short.")
-            assert last_request(broker).body == {"client": "client-1", "workspace": "x", "force": False,
-                                                 "model": "opus", "instructions": "Speak short."}
+            spoken = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"),
+                                             instructions="Speak short.")
+            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "x",
+                                                 "force": False, "model": "opus", "instructions": "Speak short."}
             assert broker.instructions[spoken.session_id] == "Speak short."
             await spoken.close()
 
@@ -163,18 +167,23 @@ def test_session_operations(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         other = broker.add_session("claude", client="other-client")
         async with client(broker, tls) as bc:
-            sc = await bc.create_session("claude", "new", "opus", force=True)
-            assert last_request(broker).body == {"client": "client-1", "workspace": "new", "force": True, "model": "opus"}
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="new", model="opus", force=True))
+            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "new",
+                                                 "force": True, "model": "opus"}
             assert isinstance(sc, abc_.SessionClient)
-            assert sc.agent == "claude" and sc.created is not None and sc.created.workspace == "new"
+            assert sc.agent == "claude" and sc.created is not None and sc.created.chat.workspace == "new"
             session = await bc.get_session("claude", sc.session_id)
-            assert session.id == sc.session_id and session.client == "client-1" and session.title is None
+            assert session.id == sc.session_id and session.client == "client-1" and session.chat.title is None
+            assert session.user == "user-1" and session.chat.session == sc.session_id
             assert session.state is abc_.SessionState.IDLE
-            assert session.created_at.isoformat() == "2026-11-16T10:00:00+00:00"
+            assert session.chat.created_at.isoformat() == "2026-11-16T10:00:00+00:00"
             listed = await bc.list_sessions("claude")
             assert [s.id for s in listed] == [sc.session_id]
             assert last_request(broker).query == {"client": "client-1"}
             assert other not in [s.id for s in listed]
+            assert [s.id for s in await bc.list_sessions("claude", user="user-1")] == [sc.session_id]
+            assert last_request(broker).query == {"client": "client-1", "user": "user-1"}
+            assert await bc.list_sessions("claude", user="user-2") == []
 
             command_id = uuid.uuid4()
             accepted = await sc.send_command(command_id, "hello", abc_.CommandMode.VOICE)
@@ -191,6 +200,47 @@ def test_session_operations(tls: TlsFiles) -> None:
     run(test, tls)
 
 
+def test_chat_operations(tls: TlsFiles) -> None:
+    async def test(broker: FakeBroker) -> None:
+        free = broker.add_chat("claude", workspace="old")
+        foreign = broker.add_chat("claude", user="user-2")
+        async with client(broker, tls) as bc:
+            chats = await bc.list_chats("claude", "user-1")
+            assert [c.id for c in chats] == [free] and chats[0].session is None and chats[0].workspace == "old"
+            assert last_request(broker).query == {"user": "user-1"}
+            sc = await bc.create_session("claude", "user-1", abc_.ExistingChat(chat=free))
+            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "chat": free}
+            assert sc.created is not None and sc.created.chat.id == free and sc.created.chat.session == sc.session_id
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            changed = await sc.select_chat(abc_.NewChat(workspace="fresh", model="sonnet", force=True))
+            assert last_request(broker).path == f"/agents/claude/sessions/{sc.session_id}/chat"
+            assert last_request(broker).body == {"workspace": "fresh", "model": "sonnet", "force": True}
+            assert changed.id == sc.session_id and changed.chat.id != free and changed.chat.workspace == "fresh"
+            event = await next_item(items)
+            assert isinstance(event, abc_.ChatEvent) and event.chat == changed.chat and event.session == sc.session_id
+            assert [(c.id, c.session) for c in await bc.list_chats("claude", "user-1")] == [
+                (free, None), (changed.chat.id, sc.session_id)]
+            back = await bc.select_chat("claude", sc.session_id, abc_.ExistingChat(chat=free))
+            assert back.chat.id == free and last_request(broker).body == {"chat": free}
+            other = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
+            with pytest.raises(abc_.ChatInUseError) as in_use:
+                await other.select_chat(abc_.ExistingChat(chat=free))
+            assert in_use.value.status == 409 and in_use.value.error is abc_.ErrorCode.CHAT_IN_USE
+            with pytest.raises(abc_.ChatInUseError):
+                await bc.delete_chat("claude", free)
+            with pytest.raises(abc_.NotFoundError):     # a chat of another user
+                await other.select_chat(abc_.ExistingChat(chat=foreign))
+            await bc.delete_session("claude", sc.session_id)
+            assert free in broker.chats                  # the chat stays
+            await bc.delete_chat("claude", free)
+            assert last_request(broker).method == "DELETE" and last_request(broker).path == f"/agents/claude/chats/{free}"
+            assert free not in broker.chats
+            await sc.close()
+            await other.close()
+    run(test, tls)
+
+
 def test_invalid_input_is_not_sent(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         async with client(broker, tls) as bc:
@@ -199,7 +249,16 @@ def test_invalid_input_is_not_sent(tls: TlsFiles) -> None:
             with pytest.raises(abc_.MessageError):
                 await sc.send_command("not-a-uuid", "hello")
             with pytest.raises(abc_.MessageError):
-                await bc.create_session("claude", "", "opus")
+                await bc.create_session("claude", "user-1", abc_.NewChat(workspace="", model="opus"))
+            for user in ("User", "a b", "x" * 33, "a\n"):
+                with pytest.raises(abc_.MessageError):
+                    await bc.create_session("claude", user, abc_.NewChat(workspace="x", model="opus"))
+                with pytest.raises(abc_.MessageError):
+                    await bc.list_chats("claude", user)
+                with pytest.raises(abc_.MessageError):
+                    await bc.list_sessions("claude", user=user)
+            with pytest.raises(abc_.MessageError):
+                await sc.select_chat(abc_.ExistingChat(chat=""))
             assert all(r.path.endswith("/events") for r in broker.requests[count:])
     run(test, tls)
 
@@ -219,6 +278,7 @@ def test_basic_authentication_is_sent(tls: TlsFiles) -> None:
     (400, "bad_request", abc_.BadRequestError),
     (404, "not_found", abc_.NotFoundError),
     (409, "busy", abc_.BusyError),
+    (409, "chat_in_use", abc_.ChatInUseError),
     (503, "agent_unavailable", abc_.AgentUnavailableError),
 ])
 def test_error_answers(tls: TlsFiles, status: int, code: str, error: type[abc_.BrokerError]) -> None:
@@ -235,7 +295,7 @@ def test_workspace_not_found(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         async with client(broker, tls) as bc:
             with pytest.raises(abc_.WorkspaceNotFoundError) as info:
-                await bc.create_session("claude", "missing", "opus")
+                await bc.create_session("claude", "user-1", abc_.NewChat(workspace="missing", model="opus"))
             assert isinstance(info.value, abc_.NotFoundError)
             assert info.value.error is abc_.ErrorCode.WORKSPACE_NOT_FOUND
             with pytest.raises(abc_.NotFoundError) as other:
@@ -310,7 +370,7 @@ def test_client_has_no_default_certificate_and_default_timeouts() -> None:
 def test_session_stream_gives_state_first_then_live_events(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         async with client(broker, tls) as bc:
-            sc = await bc.create_session("claude", "x", "opus")
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             items = sc.events()
             first = await next_item(items)
             assert first == abc_.StateEvent("claude", sc.session_id, abc_.SessionState.IDLE)
@@ -323,13 +383,16 @@ def test_session_stream_gives_state_first_then_live_events(tls: TlsFiles) -> Non
             broker.push(sc.session_id, "notice", {**scope(sc), "kind": "lifecycle", "command_id": None, "text": "New chat",
                                                 "language": "en"})
             broker.push(sc.session_id, "state", {**scope(sc), "state": "idle"})
-            got = [await next_item(items) for _ in range(5)]
+            assert sc.created is not None
+            broker.push(sc.session_id, "chat", {**scope(sc), "chat": broker.chat_body(sc.created.chat.id)})
+            got = [await next_item(items) for _ in range(6)]
             assert got == [
                 abc_.StateEvent("claude", sc.session_id, abc_.SessionState.WORKING),
                 abc_.StatusEvent("claude", sc.session_id, abc_.StatusKind.ACTIVITY, "Reading", language="en"),
                 abc_.ReplyEvent("claude", sc.session_id, command_id, "Done", "en"),
                 abc_.NoticeEvent("claude", sc.session_id, abc_.NoticeKind.LIFECYCLE, None, "New chat", "en"),
-                abc_.StateEvent("claude", sc.session_id, abc_.SessionState.IDLE)]
+                abc_.StateEvent("claude", sc.session_id, abc_.SessionState.IDLE),
+                abc_.ChatEvent("claude", sc.session_id, sc.created.chat)]
             await sc.close()
             assert [item async for item in items] == []
             assert state(sc) is abc_.ConnectionState.CLOSED
@@ -358,8 +421,11 @@ def test_several_session_clients_and_two_broker_clients(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         first = client(broker, tls, "client-a")
         second = client(broker, tls, "client-b")
-        sessions = [await first.create_session("claude", "x", "opus"), await first.create_session("claude", "x", "opus"),
-                    await second.create_session("claude", "x", "opus")]
+        chat = abc_.NewChat(workspace="x", model="opus")
+        sessions = [await first.create_session("claude", "user-1", chat),
+                    await first.create_session("claude", "user-1", chat),
+                    await second.create_session("claude", "user-2", chat=abc_.NewChat(workspace="x", model="opus",
+                                                                                     force=True))]
         iterators = [s.events() for s in sessions]
         for session, items in zip(sessions, iterators):
             assert isinstance(await next_item(items), abc_.StateEvent)
@@ -462,7 +528,7 @@ def test_404_for_a_stream_is_not_retried(tls: TlsFiles) -> None:
 def test_deleted_session_ends_the_stream(tls: TlsFiles) -> None:
     async def test(broker: FakeBroker) -> None:
         async with client(broker, tls) as bc:
-            sc = await bc.create_session("claude", "x", "opus")
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             items = sc.events()
             assert isinstance(await next_item(items), abc_.StateEvent)
             await bc.delete_session("claude", sc.session_id)
@@ -517,10 +583,10 @@ def test_change_of_session(tls: TlsFiles) -> None:
     """the new session client gets its state; then the program closes the old one."""
     async def test(broker: FakeBroker) -> None:
         async with client(broker, tls) as bc:
-            old = await bc.create_session("claude", "x", "opus")
+            old = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             old_items = old.events()
             assert isinstance(await next_item(old_items), abc_.StateEvent)
-            new = await bc.create_session("claude", ".", "opus")
+            new = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="y", model="opus", force=True))
             assert isinstance(await next_item(new.events()), abc_.StateEvent)
             await old.close()
             await until(lambda: broker.open_streams(old.session_id) == 0)
@@ -793,3 +859,61 @@ def test_enums_agree_with_the_schema(enum_type: type[enum.StrEnum], path: list[s
         node = node[part]
     assert isinstance(node, dict)
     assert node["enum"] == [member.value for member in enum_type]
+
+
+def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
+    """duplicates, invalid settings, refused tool policies, the name rules and the order of 400 and 404."""
+    async def test(broker: FakeBroker) -> None:
+        broker.unsupported_tools = {"Bash"}
+        async with client(broker, tls) as bc:
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
+            command = uuid.uuid4()
+            assert (await sc.send_command(command, "hi")).status is abc_.CommandStatus.ACCEPTED
+            assert (await sc.send_command(command, "hi")).status is abc_.CommandStatus.DUPLICATE
+            await sc.interrupt()
+            with pytest.raises(abc_.BadRequestError) as info:
+                await sc.set_settings(model="gpt")
+            assert info.value.error is abc_.ErrorCode.INVALID_SETTING
+            with pytest.raises(abc_.BadRequestError) as info:
+                await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"),
+                                        tools=abc_.ToolPolicy(deny=("Bash",)))
+            assert info.value.error is abc_.ErrorCode.UNSUPPORTED_TOOLS
+            free = broker.add_chat("claude")
+            broker.unsupported_chats = {free}
+            with pytest.raises(abc_.BadRequestError) as info:
+                await sc.select_chat(abc_.ExistingChat(chat=free))
+            assert info.value.error is abc_.ErrorCode.UNSUPPORTED_TOOLS
+            for name in ("x/", "x\n", "a/../b", "..", " x/y"):
+                with pytest.raises(abc_.BadRequestError):
+                    await sc.select_chat(abc_.NewChat(workspace=name, model="opus", force=True))
+            # The body comes first, then the session: as the broker.
+            status, text = await raw_request(broker, tls, "PUT", "/agents/claude/sessions/no-such/settings", "{}")
+            assert (status, json.loads(text)["error"]) == (400, "bad_request")
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await sc.send_command(uuid.uuid4(), "/clear")
+            got = [await next_item(items) for _ in range(3)]
+            assert [type(e) for e in got] == [abc_.StateEvent, abc_.ChatEvent, abc_.StateEvent]
+            other = broker.add_chat("claude", workspace="y")
+            broker.change_chat(session_id=sc.session_id, chat_id=other)
+            event = await next_item(items)
+            assert isinstance(event, abc_.ChatEvent) and event.chat.id == other
+            working = uuid.uuid4()
+            await sc.send_command(working, "work")
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await bc.delete_session("claude", sc.session_id)
+            dropped = await next_item(items)
+            assert isinstance(dropped, abc_.NoticeEvent) and dropped.command_id == str(working)
+            assert dropped.kind is abc_.NoticeKind.COMMAND_DROPPED
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await sc.close()
+    run(test, tls)
+
+
+async def raw_request(broker: FakeBroker, tls: TlsFiles, method: str, path: str, data: str) -> tuple[int, str]:
+    """One request with the login and without the client library."""
+    auth = "Basic " + base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
+    connector = aiohttp.TCPConnector(ssl=abc_.client_context(tls.cert))
+    async with aiohttp.ClientSession(connector=connector) as http:
+        async with http.request(method, broker.url + path, data=data, headers={"Authorization": auth}) as answer:
+            return answer.status, await answer.text()

@@ -34,7 +34,13 @@ SSE_HEADERS = {"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
 
 
 def with_agent(agent: str, body: JsonObject) -> JsonObject:
-    """The event body with the field ``agent``: the name of the agent in the configuration."""
+    """The event body with the field ``agent``: the name of the agent in the configuration.
+
+    The chat of a ``chat`` event gets the name too: the agent does not know its name in the broker.
+    """
+    chat = body.get("chat")
+    if isinstance(chat, dict):
+        return {**body, "agent": agent, "chat": {**chat, "agent": agent}}
     return {**body, "agent": agent}
 
 

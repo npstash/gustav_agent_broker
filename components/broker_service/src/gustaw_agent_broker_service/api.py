@@ -98,6 +98,9 @@ class Api:
             web.get("/agents/{agent}/models", self.models),
             web.get("/agents/{agent}/efforts", self.efforts),
             web.put("/agents/{agent}/sessions/{id}/settings", self.session_settings),
+            web.post("/agents/{agent}/sessions/{id}/chat", self.select_chat),
+            web.get("/agents/{agent}/chats", self.list_chats),
+            web.delete("/agents/{agent}/chats/{chat}", self.delete_chat),
             web.post("/agents/{agent}/sessions", self.create_session),
             web.get("/agents/{agent}/sessions", self.list_sessions),
             web.get("/agents/{agent}/sessions/{id}", self.get_session),
@@ -226,8 +229,31 @@ class Api:
         client = request.query.get("client")
         if not client:
             raise BadRequestError("the query parameter client is required")
-        sessions: list[JsonValue] = [s for s in await entry.provider.list_sessions() if s.get("client") == client]
+        user = request.query.get("user")
+        if user is not None and not messages.is_user_id(value=user):
+            raise BadRequestError("the query parameter user is not a user ID")
+        sessions: list[JsonValue] = [s for s in await entry.provider.list_sessions()
+                                     if s.get("client") == client and (user is None or s.get("user") == user)]
         return json_answer("SessionList", {"sessions": sessions})
+
+    async def list_chats(self, request: web.Request) -> web.Response:
+        entry = self._entry(request)
+        user = request.query.get("user", "")
+        if not messages.is_user_id(value=user):
+            raise BadRequestError("the query parameter user is required and must be a user ID")
+        chats: list[JsonValue] = list(await entry.provider.list_chats(user=user))
+        return json_answer("ChatList", {"chats": chats})
+
+    async def select_chat(self, request: web.Request) -> web.Response:
+        entry = self._entry(request)
+        body = await _body(request, "ChatSelectRequest")
+        return json_answer("Session", await entry.provider.select_chat(session_id=request.match_info["id"], request=body))
+
+    async def delete_chat(self, request: web.Request) -> web.Response:
+        entry = self._entry(request)
+        await entry.provider.delete_chat(chat_id=request.match_info["chat"])
+        # The answer is 204 with no body.
+        return web.Response(status=204)
 
     async def get_session(self, request: web.Request) -> web.Response:
         entry = self._entry(request)

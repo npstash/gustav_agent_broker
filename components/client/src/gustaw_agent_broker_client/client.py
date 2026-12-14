@@ -19,9 +19,9 @@ from .errors import (BrokerError, BrokerTlsError, BrokerUnreachableError, Client
                      error_for)
 from .jsontypes import JsonObject, JsonValue
 from .messages import MessageError
-from .models import (AgentInfo, AgentResult, BrokerEvent, CommandAccepted, CommandMode, ConfigSetResult,
-                     ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent, SessionResult,
-                     ToolPolicy)
+from .models import (AgentInfo, AgentResult, BrokerEvent, Chat, ChatChoice, CommandAccepted, CommandMode,
+                     ConfigSetResult, ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent,
+                     SessionResult, ToolPolicy)
 from .stream import ConnectionListener, ConnectionState, EventStream
 from .tls import client_context
 
@@ -174,9 +174,15 @@ class HttpBrokerClient(BrokerClient):
         async for item in self._stream.items():
             yield item
 
-    async def list_sessions(self, agent: str) -> list[Session]:
-        return await self.call("GET", f"/agents/{_part(agent)}/sessions", models.parse_session_list,
-                               params={"client": self._client_id})
+    async def list_sessions(self, agent: str, user: str | None = None) -> list[Session]:
+        params = {"client": self._client_id}
+        if user is not None:
+            params["user"] = messages.validate("UserId", user)
+        return await self.call("GET", f"/agents/{_part(agent)}/sessions", models.parse_session_list, params=params)
+
+    async def list_chats(self, agent: str, user: str) -> list[Chat]:
+        return await self.call("GET", f"/agents/{_part(agent)}/chats", models.parse_chat_list,
+                               params={"user": messages.validate("UserId", user)})
 
     async def list_models(self, agent: str) -> ModelList:
         return await self.call("GET", f"/agents/{_part(agent)}/models", models.parse_model_list)
@@ -184,13 +190,10 @@ class HttpBrokerClient(BrokerClient):
     async def list_efforts(self, agent: str) -> EffortList:
         return await self.call("GET", f"/agents/{_part(agent)}/efforts", models.parse_effort_list)
 
-    async def create_session(self, agent: str, workspace: str, model: str, effort: str | None = None,
-                             tools: ToolPolicy | None = None, force: bool = False, *,
+    async def create_session(self, agent: str, user: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
                              instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> HttpSessionClient:
-        request: JsonObject = {"client": self._client_id, "workspace": workspace, "force": force, "model": model}
-        if effort is not None:
-            request["effort"] = effort
+        request: JsonObject = {"client": self._client_id, "user": user, **chat.to_json()}
         if instructions is not None:
             request["instructions"] = instructions
         if tools is not None:
@@ -224,9 +227,17 @@ class HttpBrokerClient(BrokerClient):
         return await self.call("PUT", f"/agents/{_part(agent)}/sessions/{_part(session_id)}/settings",
                                models.parse_session, body)
 
+    async def select_chat(self, agent: str, session_id: str, chat: ChatChoice) -> Session:
+        body = messages.validate("ChatSelectRequest", chat.to_json())
+        return await self.call("POST", f"/agents/{_part(agent)}/sessions/{_part(session_id)}/chat",
+                               models.parse_session, body)
+
     async def delete_session(self, agent: str, session_id: str) -> None:
         # The answer is 204 with no body. The client accepts each 2xx answer.
         await self.call("DELETE", f"/agents/{_part(agent)}/sessions/{_part(session_id)}", lambda answer: None)
+
+    async def delete_chat(self, agent: str, chat_id: str) -> None:
+        await self.call("DELETE", f"/agents/{_part(agent)}/chats/{_part(chat_id)}", lambda answer: None)
 
     async def close(self) -> None:
         if self._closed:
@@ -287,6 +298,9 @@ class HttpSessionClient(SessionClient):
     async def set_settings(self, model: str | None = None, effort: str | None = None,
                            instructions: str | None = None) -> Session:
         return await self._broker.set_session_settings(self._agent, self._session_id, model, effort, instructions)
+
+    async def select_chat(self, chat: ChatChoice) -> Session:
+        return await self._broker.select_chat(self._agent, self._session_id, chat)
 
     async def events(self) -> AsyncIterator[SessionEvent | InvalidEvent]:
         async for item in self._stream.items():

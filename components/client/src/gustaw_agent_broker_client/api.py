@@ -13,9 +13,9 @@ from typing import Self
 
 from .errors import BrokerError
 from .jsontypes import JsonValue
-from .models import (AgentInfo, AgentResult, BrokerEvent, CommandAccepted, CommandMode, ConfigSetResult,
-                     ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent, SessionResult,
-                     ToolPolicy)
+from .models import (AgentInfo, AgentResult, BrokerEvent, Chat, ChatChoice, CommandAccepted, CommandMode,
+                     ConfigSetResult, ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent,
+                     SessionResult, ToolPolicy)
 from .stream import ConnectionListener, ConnectionState
 
 
@@ -59,7 +59,18 @@ class SessionClient(ABC):
     @abstractmethod
     async def set_settings(self, model: str | None = None, effort: str | None = None,
                            instructions: str | None = None) -> Session:
-        """Change the model, the effort or the instructions of this session. Raise BusyError if a command runs."""
+        """Change the model or the effort of the current chat, or the instructions of this session.
+
+        Raise BusyError if a command runs.
+        """
+
+    @abstractmethod
+    async def select_chat(self, chat: ChatChoice) -> Session:
+        """Make an existing chat of the user or a new chat the current chat of this session.
+
+        The session stream gives a ``chat`` event. Raise BusyError if a command runs, ChatInUseError if
+        another session has the chat, and NotFoundError for a chat that does not exist or belongs to another user.
+        """
 
     @abstractmethod
     def events(self) -> AsyncIterator[SessionEvent | InvalidEvent]:
@@ -145,8 +156,12 @@ class BrokerClient(ABC):
         """
 
     @abstractmethod
-    async def list_sessions(self, agent: str) -> list[Session]:
-        """The sessions of the agent that have the client ID of this client."""
+    async def list_sessions(self, agent: str, user: str | None = None) -> list[Session]:
+        """The sessions of the agent that have the client ID of this client. With ``user``: only of this user."""
+
+    @abstractmethod
+    async def list_chats(self, agent: str, user: str) -> list[Chat]:
+        """The chats of one user at the agent."""
 
     @abstractmethod
     async def list_models(self, agent: str) -> ModelList:
@@ -157,15 +172,15 @@ class BrokerClient(ABC):
         """The efforts of the agent, and its DEFAULT_EFFORT."""
 
     @abstractmethod
-    async def create_session(self, agent: str, workspace: str, model: str, effort: str | None = None,
-                             tools: ToolPolicy | None = None, force: bool = False, *,
+    async def create_session(self, agent: str, user: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
                              instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> SessionClient:
-        """Create a session with a model, and return its session client.
+        """Create a session of a user with its first chat, and return its session client.
 
-        Without ``effort``: the DEFAULT_EFFORT of the agent. Without ``tools``: each tool of the agent.
+        ``chat`` is an existing chat of the user or a new chat. Without ``tools``: each tool of the agent.
         ``instructions``: the instructions of the client for the agent in this session.
-        Raise WorkspaceNotFoundError if the folder does not exist and ``force`` is false.
+        Raise WorkspaceNotFoundError if the folder of a new chat does not exist and ``force`` is false,
+        ChatInUseError if another session has the existing chat.
         """
 
     @abstractmethod
@@ -180,14 +195,23 @@ class BrokerClient(ABC):
     @abstractmethod
     async def set_session_settings(self, agent: str, session_id: str, model: str | None = None,
                                    effort: str | None = None, instructions: str | None = None) -> Session:
-        """Change the model, the effort or the instructions of a session. Raise BusyError if a command runs.
+        """Change the model or the effort of the current chat, or the instructions of the session.
 
-        The agent applies instructions only when they differ from the instructions of the session.
+        Raise BusyError if a command runs. The agent applies instructions only when they differ from the
+        instructions of the session.
         """
 
     @abstractmethod
+    async def select_chat(self, agent: str, session_id: str, chat: ChatChoice) -> Session:
+        """Make an existing chat of the user or a new chat the current chat of a session. See SessionClient."""
+
+    @abstractmethod
     async def delete_session(self, agent: str, session_id: str) -> None:
-        """Delete the session at the agent. The agent closes the session stream."""
+        """Delete the session at the agent. The agent closes the session stream. The chat stays."""
+
+    @abstractmethod
+    async def delete_chat(self, agent: str, chat_id: str) -> None:
+        """Delete a chat at the agent. Raise ChatInUseError if a session has it as its current chat."""
 
     @abstractmethod
     async def close(self) -> None:
