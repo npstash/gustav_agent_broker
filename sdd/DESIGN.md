@@ -130,7 +130,7 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 | `PUT /agents/{agent}/sessions/{id}/settings` | Body `SessionSettingsRequest`: `model`, `effort`, `instructions`, or more than one of them. `model` and `effort` change the current chat. `instructions` change the session. Answer `Session`. `409` `busy` in the state `working`. `400` `invalid_setting` as for a new chat. |
 | `GET /agents/{agent}/sessions?client={client}&user={user}` | `SessionList`: the sessions of the agent that have this client ID. With `user`: only the sessions of this user. `client` is required, `user` is optional. A `user` that is not a user ID gives `400` `bad_request`. The broker reads all sessions from the agent and filters them. |
 | `GET /agents/{agent}/sessions/{id}` | `Session` with its current `state` and its current chat. The broker reads it from the agent at each call. |
-| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. The deletion is also possible while a command runs: the command continues in the chat, and no stream gives its end. |
+| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. In the state `working`, the agent first stops the command as an interrupt does ("Failures"). Then it removes the session. The chat holds no running command. If the command does not stop, the answer is `503` `agent_unavailable` and the session stays. |
 | `GET /agents/{agent}/chats?user={user}` | `ChatList`: the chats of one user. `user` is required. No `user`, or a `user` that is not a user ID, gives `400` `bad_request`. |
 | `DELETE /agents/{agent}/chats/{chat}` | Deletes the chat at the agent. Answer `204` with no body. `409` `chat_in_use` if a session has it as current chat. `404` `not_found` for a chat that does not exist. |
 | `GET /agents/{agent}/sessions/{id}/events` | Session stream (SSE). See "Streams". |
@@ -193,6 +193,7 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 - A command that ends with an error gives `notice` `command_failed` with its `command_id` and the error text. Then `state` `idle`.
 - A failure of the agent while a command runs gives `notice` `command_failed` for that command. Then the agent tries to continue the session: `state` `idle` if it can, `stopped` if it cannot.
 - A command that ends with no result gives `notice` `command_dropped`: an interrupt, or a command that the agent drops.
+- The deletion of a session in the state `working` gives `notice` `command_dropped` for the command and `state` `idle`. Then the session stream closes.
 - `notice` `lifecycle` on a session stream tells only about the session: it started, was resumed, has a new chat, crashed, or stopped.
 - When the agent cannot resume the current chat and starts a new chat in the same workspace, the new chat becomes the current chat of the session. The session stream gets the event `chat`. The chat before stays.
 - When the upstream session stream ends in the state `working`, e.g. the container of the agent ends, the broker sends `notice` `command_failed` for the open command. Then it closes the client stream. The client connects again.
@@ -276,6 +277,7 @@ Rules for an agent:
 - The agent stores the client ID, the user, the tool policy and the instructions with the session. It stores the user, the workspace, the model and the effort with the chat.
 - The session ID does not change during the life of a session, also when its current chat changes.
 - `DELETE /sessions/{id}` removes only the session. `DELETE /chats/{chat}` removes the stored chat.
+- `DELETE /sessions/{id}` of a working session stops the command first, as an interrupt does. The agent writes no data of the deleted session after its deletion, also not at the end of the stopped command.
 - `/clear` gives the session a new current chat in the workspace of the chat before, and the event `chat`. The contract suite checks it.
 - In a `Session` and in a `Chat`, the agent writes its own name into `agent`. The broker replaces it with the name in its configuration, also in the chat of a `chat` event.
 - A `reply` event of the agent API has no field `language` (section 8.2). The broker gives it (section 6.1.1). In a `status` and a `notice`, the field `language` is optional for the agent (section 6.1.1, "Text language").
@@ -346,7 +348,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 | List sessions | `GET /api/session`, all pages (`cursor.next`), without the child sessions. Each chat in the folder of a user with valid session data in `metadata.session` gives one session. |
 | List chats | `GET /api/session` as for the sessions. The chats of a user are the sessions of OpenCode in a folder `<OPENCODE_WORKSPACE_ROOT>/<user>/<workspace>`. The folder decides, not the metadata: a chat that another tool made in such a folder is a chat of the user, with `session` `null`. A session of OpenCode in another folder is no chat of a user. |
 | Read a session | `GET /api/session/{chat}` of the current chat. The state is `working` while `time.busy` is later than `time.idle`, else `idle`. |
-| Delete a session | `PATCH /api/session/{chat}` removes `metadata.session` from the current chat. Each open session stream of the session ends. |
+| Delete a session | A `working` chat first gets `POST /api/session/{chat}/interrupt`. The provider checks the state of the chat each INTERRUPT_POLL (0.1 s) for up to INTERRUPT_WAIT (10 s). Then each open session stream gives `notice` `command_dropped` for the running command and `state` `idle`, if it did not give the end of the command yet. A failed interrupt or a turn that does not end gives `503` `agent_unavailable`, and the session stays. Then `PATCH /api/session/{chat}` removes `metadata.session` from the current chat. Each open session stream of the session ends. |
 | Delete a chat | `DELETE /api/session/{chat}`. |
 | Session stream | The `state` from `GET /api/session/{chat}` of the current chat; the reply replay from `GET /api/session/{chat}/context`; then the live events of `GET /api/event` with the `sessionID` of the current chat. The replay gives only a turn that ended after the chat became the current chat of the session. A stream of a `working` session with no running command (e.g. after a restart of the broker) takes the command ID from the last user message of the context. |
 | Send a command | The ID of the last command of the session (`last_command`) gives `duplicate`. The provider records the command as the running command of the chat. Then `POST /api/session/{chat}/prompt` with `id`: `msg_` and the hex digits of the command ID, and `text`. OpenCode has no system prompt for one session: if the session has instructions that are not empty and `instructions_sent` is not true, the `text` is the instructions, an empty line and the text of the command. After the prompt, the provider writes `last_command` and `instructions_sent` with `PATCH /api/session/{chat}`. OpenCode can drop the instructions when it compacts the context. A refused prompt removes the record. The same ID again gives `409` at OpenCode: the provider answers `duplicate`. `409` `busy` in the state `working`. |
@@ -390,11 +392,13 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 **Session data.** The metadata of the current chat holds the data of the session in `metadata.session`: `id`, `client`, `user`, `tools`, `instructions` (if the client gave them), `instructions_sent`, `last_command` and `selected_at` (the time in ms when the chat became the current chat).
 
 - The provider keeps an index session ID → current chat in memory. It makes the index again from `GET /api/session` at each list, at the first change after its start, and for a session ID that the index does not know.
-- A list replaces the index only if no change started or ended during the list: an older snapshot never replaces a newer change.
+- A list replaces the index only if no change started, ended or wrote the index during the list: an older snapshot never replaces a newer change.
 - The decision about the session of a chat (select, deletion) uses the metadata of the chat, read under the lock of the changes.
 - A change of the chat writes the new chat first, then removes the data from the chat before. After a failure between the two writes, two chats can have the data of one session. The chat with the later `selected_at` is the current chat.
 - If the second write fails, the change is done: the session has the new chat, the streams follow it, and the answer is `200`. The log gets a WARNING. The next change removes the old data.
-- The deletion of a session removes its data from each chat that has it.
+- The deletion of a session removes its data from each chat that has it. The provider keeps the IDs of deleted sessions in memory while a chat still has their data, e.g. after a failed write. Such a chat never makes the session again, and the next change removes the data.
+- A change of the chat, a new session with an existing chat and the deletion of a session run to their end also if the client goes away during the request. So the streams always follow the index.
+- A chat whose old session data cannot be removed gives one WARNING in the log until the removal works.
 - To remove the data, the provider writes `metadata.session` `null`: this works if OpenCode replaces the metadata and if it merges it (section 11).
 - A chat with no valid `metadata.session` has `session` `null`.
 
@@ -679,6 +683,8 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | MODEL_WAIT | 30 | s | — | The provider `opencode`: maximum wait for a requested model that OpenCode does not list |
 | MODEL_LIST_WAIT | 10 | s | — | The provider `opencode`: maximum wait for a model list of OpenCode that is empty |
 | MODEL_POLL | 0.5 | s | — | The provider `opencode`: interval of the requests of the model list during a wait |
+| INTERRUPT_WAIT | 10 | s | — | The provider `opencode`: maximum wait for the end of the turn at the deletion of a working session |
+| INTERRUPT_POLL | 0.1 | s | — | The provider `opencode`: interval of the checks of the state during INTERRUPT_WAIT |
 | LANGUAGES | `en`, `pl` | — | `language.languages` | Languages of the detection of the replies; the first is the language of a new session |
 | LANGUAGE_THRESHOLD | 0.70 | — | `language.threshold` | Minimum confidence to change the language |
 | LANGUAGE_MIN_WORDS | 4 | words | `language.min_words` | A shorter reply keeps the current language of the session |

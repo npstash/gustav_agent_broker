@@ -128,7 +128,14 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261214-12 Opus-5.5 1d15adf26fd2 Provider opencode: an existing chat gets the permission rules of the tool policy of the session with PATCH; if the chat does not have the rules afterwards, the provider refuses it with 400 unsupported_tools
 - 20261214-13 Opus-5.5 1d15adf26fd2 Provider opencode: the ID of the last command stays in the session data; the replay at the start of a stream gives only a turn that ended after the chat became the current chat of the session
 - 20261214-14 Opus-5.5 2e2d4ce4d489 After the event chat, the session stream gets the event state if the new chat has another state than the last state of the stream
-- 20261214-15 Opus-5.5 2e2d4ce4d489 The deletion of a session is possible while a command runs; the command continues in the chat
+- 20261214-15 Opus-5.5 667c8fbf72ac The deletion of a session in the state working first stops the command as an interrupt does, with notice command_dropped on the session stream; then the session is removed and its chat holds no running command
 - 20261214-16 Opus-5.5 2e2d4ce4d489 A workspace name is not trimmed: x/ and a name with a control character give 400
-- 20261214-17 Opus-5.5 2e2d4ce4d489 Provider opencode: a list replaces the index only if no locked change started or ended during the list; a failed removal of the old session data does not refuse a change of the chat, and the next change removes the old data
-- 20261214-18 Opus-5.5 2e2d4ce4d489 Provider opencode: the removal of the session data writes metadata.session null; a list of more than 100 pages gives 503 agent_unavailable; a chat outside a user folder or a child session cannot be selected or deleted
+- 20261214-17 Opus-5.5 2e2d4ce4d489 Provider opencode: a list replaces the index only if no locked change started or ended during the list
+- 20261214-18 Opus-5.5 2e2d4ce4d489 Provider opencode: a failed removal of the old session data does not refuse a change of the chat; the next change removes the old data
+- 20261214-19 Opus-5.5 2e2d4ce4d489 Provider opencode: the removal of the session data writes metadata.session null
+- 20261214-20 Opus-5.5 2e2d4ce4d489 Provider opencode: a list of more than 100 pages of GET /api/session gives 503 agent_unavailable
+- 20261214-21 Opus-5.5 2e2d4ce4d489 Provider opencode: a chat outside a user folder or a child session cannot be selected or deleted
+- 20261214-22 Opus-5.5 667c8fbf72ac Provider opencode: each write of the index in a locked change also marks the change, so a list that reads before the write does not replace the index after it
+- 20261214-23 Opus-5.5 667c8fbf72ac Provider opencode: a chat with data of a deleted session never makes the session again; the next change removes the data
+- 20261214-24 Opus-5.5 667c8fbf72ac Provider opencode: a change of the chat, a new session with an existing chat and the deletion of a session run to their end also when the request is cancelled
+- 20261214-25 Opus-5.5 667c8fbf72ac Provider opencode: the deletion of a working session interrupts the turn and waits up to INTERRUPT_WAIT for its end; else it gives 503 agent_unavailable and keeps the session
