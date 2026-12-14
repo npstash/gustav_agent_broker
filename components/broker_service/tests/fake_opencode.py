@@ -6,10 +6,13 @@ missing one (probed). ``POST /api/shell`` runs one command; the fake runs only `
 Assumption, not probed: the shape ``{"data": {"id", "status", "exitCode"}}`` of the shell answers.
 Assumption, not probed: ``PATCH /api/session/{id}`` changes the ``permissions`` of a session, and ``GET`` gives them.
 ``patch_permissions`` False makes an OpenCode that keeps the rules: the provider must then refuse the chat.
+Assumption, not probed: ``PATCH /api/session/{id}`` replaces ``metadata``. ``merge_metadata`` True makes an OpenCode
+that merges the new keys into the old metadata.
 """
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import shlex
 import socket
@@ -26,7 +29,8 @@ MODELS: list[JsonValue] = [{"id": "@cf/openai/gpt-oss-20b", "providerID": "cloud
 
 
 class FakeOpencode:
-    def __init__(self) -> None:
+    def __init__(self, password: str = PASSWORD) -> None:
+        self.password = password
         self.sessions: dict[str, JsonObject] = {}
         self.requests: list[tuple[str, str, JsonValue]] = []
         self.prompts: dict[str, list[JsonObject]] = {}
@@ -45,6 +49,18 @@ class FakeOpencode:
         self.empty_model_lists = 0
         # PATCH /api/session/{id} changes the permission rules. False: it keeps them, with no error.
         self.patch_permissions = True
+        # PATCH /api/session/{id} merges the keys of the new metadata into the old metadata.
+        self.merge_metadata = False
+        # The IDs of the sessions whose PATCH of the metadata gives 500.
+        self.fail_metadata: set[str] = set()
+        # GET /api/session takes its snapshot, then waits for this event before it answers.
+        self.hold_list: asyncio.Event | None = None
+        # GET /api/event waits for this event before it answers.
+        self.hold_events: asyncio.Event | None = None
+        # GET /api/session gives a next cursor on each page.
+        self.endless_pages = False
+        # A prompt makes the session busy, and an interrupt makes it idle, as a model that answers slowly.
+        self.busy_on_prompt = False
         self.port = 0
         self._runner: web.AppRunner | None = None
 
@@ -80,7 +96,7 @@ class FakeOpencode:
     async def _auth(self, request: web.Request,
                     handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         import base64
-        expected = "Basic " + base64.b64encode(f"opencode:{PASSWORD}".encode()).decode()
+        expected = "Basic " + base64.b64encode(f"opencode:{self.password}".encode()).decode()
         if request.headers.get("Authorization") != expected:
             return web.json_response({"_tag": "UnauthorizedError", "message": "Authentication required"}, status=401)
         body: JsonValue = await request.json() if request.can_read_body else None
@@ -119,7 +135,11 @@ class FakeOpencode:
         return web.json_response({"data": self.sessions[sid]})
 
     async def _list(self, request: web.Request) -> web.Response:
-        return web.json_response({"data": list(self.sessions.values()), "cursor": {"previous": None, "next": None}})
+        snapshot = copy.deepcopy(list(self.sessions.values()))
+        if self.hold_list is not None:
+            await self.hold_list.wait()
+        following = "next-page" if self.endless_pages else None
+        return web.json_response({"data": snapshot, "cursor": {"previous": None, "next": following}})
 
     def _found(self, request: web.Request) -> JsonObject | None:
         return self.sessions.get(request.match_info["id"])
@@ -138,13 +158,18 @@ class FakeOpencode:
         if found is None or not isinstance(body, dict):
             return web.json_response({}, status=404)
         if "metadata" in body:
-            found["metadata"] = body["metadata"]
+            if request.match_info["id"] in self.fail_metadata:
+                return web.json_response({"_tag": "InternalError"}, status=500)
+            old = found.get("metadata")
+            new = body["metadata"]
+            merged = {**old, **new} if self.merge_metadata and isinstance(old, dict) and isinstance(new, dict) else new
+            found["metadata"] = merged
         if "permissions" in body and self.patch_permissions:
             found["permissions"] = body["permissions"]
         return web.json_response({"data": found})
 
     def add_chat(self, directory: str, metadata: JsonObject | None = None,
-                 permissions: list[JsonValue] | None = None) -> str:
+                 permissions: list[JsonValue] | None = None, parent: str | None = None) -> str:
         """A session of OpenCode that another tool made in ``directory``. Give its ID."""
         self._next += 1
         sid = f"ses_{self._next}"
@@ -153,6 +178,8 @@ class FakeOpencode:
                               "model": {"id": "qwen3:4b-instruct", "providerID": "ollama", "variant": "default"},
                               "metadata": metadata or {}, "permissions": permissions or [],
                               "time": {"created": now, "updated": now}}
+        if parent is not None:
+            self.sessions[sid]["parentID"] = parent
         return sid
 
     async def _model(self, request: web.Request) -> web.Response:
@@ -173,15 +200,24 @@ class FakeOpencode:
         if any(p["id"] == body["id"] for p in known):
             return web.json_response({"_tag": "ConflictError"}, status=409)
         known.append(body)
+        times = self.sessions[sid]["time"]
+        if self.busy_on_prompt and isinstance(times, dict):
+            times["busy"] = int(time.time() * 1000)
         return web.json_response({"data": {"id": body["id"], "sessionID": sid, "type": "user"}})
 
     async def _interrupt(self, request: web.Request) -> web.Response:
+        found = self._found(request)
+        times = found.get("time") if found is not None else None
+        if self.busy_on_prompt and isinstance(times, dict):
+            times["idle"] = int(time.time() * 1000) + 1
         return web.json_response({"interrupted": False})
 
     async def _ctx(self, request: web.Request) -> web.Response:
         return web.json_response({"data": self.context.get(request.match_info["id"], [])})
 
     async def _events(self, request: web.Request) -> web.StreamResponse:
+        if self.hold_events is not None:
+            await self.hold_events.wait()
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         queue: asyncio.Queue[JsonObject] = asyncio.Queue()

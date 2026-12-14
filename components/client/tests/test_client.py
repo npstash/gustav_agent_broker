@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from pathlib import Path
 
+import aiohttp
 import pytest
 
 import gustaw_agent_broker_client as abc_
@@ -858,3 +859,53 @@ def test_enums_agree_with_the_schema(enum_type: type[enum.StrEnum], path: list[s
         node = node[part]
     assert isinstance(node, dict)
     assert node["enum"] == [member.value for member in enum_type]
+
+
+def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
+    """duplicates, invalid settings, refused tool policies, the name rules and the order of 400 and 404."""
+    async def test(broker: FakeBroker) -> None:
+        broker.unsupported_tools = {"Bash"}
+        async with client(broker, tls) as bc:
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
+            command = uuid.uuid4()
+            assert (await sc.send_command(command, "hi")).status is abc_.CommandStatus.ACCEPTED
+            assert (await sc.send_command(command, "hi")).status is abc_.CommandStatus.DUPLICATE
+            await sc.interrupt()
+            with pytest.raises(abc_.BadRequestError) as info:
+                await sc.set_settings(model="gpt")
+            assert info.value.error is abc_.ErrorCode.INVALID_SETTING
+            with pytest.raises(abc_.BadRequestError) as info:
+                await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"),
+                                        tools=abc_.ToolPolicy(deny=("Bash",)))
+            assert info.value.error is abc_.ErrorCode.UNSUPPORTED_TOOLS
+            free = broker.add_chat("claude")
+            broker.unsupported_chats = {free}
+            with pytest.raises(abc_.BadRequestError) as info:
+                await sc.select_chat(abc_.ExistingChat(chat=free))
+            assert info.value.error is abc_.ErrorCode.UNSUPPORTED_TOOLS
+            for name in ("x/", "x\n", "a/../b", "..", " x/y"):
+                with pytest.raises(abc_.BadRequestError):
+                    await sc.select_chat(abc_.NewChat(workspace=name, model="opus", force=True))
+            # The body comes first, then the session: as the broker.
+            status, text = await raw_request(broker, tls, "PUT", "/agents/claude/sessions/no-such/settings", "{}")
+            assert (status, json.loads(text)["error"]) == (400, "bad_request")
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await sc.send_command(uuid.uuid4(), "/clear")
+            got = [await next_item(items) for _ in range(3)]
+            assert [type(e) for e in got] == [abc_.StateEvent, abc_.ChatEvent, abc_.StateEvent]
+            other = broker.add_chat("claude", workspace="y")
+            broker.change_chat(session_id=sc.session_id, chat_id=other)
+            event = await next_item(items)
+            assert isinstance(event, abc_.ChatEvent) and event.chat.id == other
+            await sc.close()
+    run(test, tls)
+
+
+async def raw_request(broker: FakeBroker, tls: TlsFiles, method: str, path: str, data: str) -> tuple[int, str]:
+    """One request with the login and without the client library."""
+    auth = "Basic " + base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
+    connector = aiohttp.TCPConnector(ssl=abc_.client_context(tls.cert))
+    async with aiohttp.ClientSession(connector=connector) as http:
+        async with http.request(method, broker.url + path, data=data, headers={"Authorization": auth}) as answer:
+            return answer.status, await answer.text()

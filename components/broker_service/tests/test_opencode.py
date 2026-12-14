@@ -401,6 +401,9 @@ def test_after_a_restart_the_stream_reads_the_command_from_the_context() -> None
         sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         busy(fake, chat)       # a command of the broker before its restart: this provider does not know it
+        session_meta = metadata(fake, chat)["session"]
+        assert isinstance(session_meta, dict)
+        session_meta["last_command"] = cid       # the broker stored the ID of the command before its restart
         fake.context[chat] = [{"id": message_id(cid), "type": "user", "text": "hello"}]
         events = await finish(fake, provider, sid, chat, [("session.text.ended", {"text": "PONG"}),
                                                           ("session.execution.succeeded", {})], 3)
@@ -644,7 +647,7 @@ def test_a_new_chat_moves_the_session_data_and_the_stream() -> None:
         assert chat_field(changed, "workspace") == "other_project" and chat_field(changed, "session") == sid
         await take(events, stream.events(), 2)
         assert events[1] == ("chat", {"session": sid, "chat": changed["chat"]})
-        assert "session" not in metadata(fake, first)
+        assert metadata(fake, first).get("session") is None
         data = metadata(fake, second)["session"]
         assert isinstance(data, dict)
         assert data["id"] == sid and data["instructions"] == "Speak short." and data["instructions_sent"] is False
@@ -734,7 +737,7 @@ def test_delete_of_a_session_keeps_the_chat_and_ends_the_stream() -> None:
         rest = [event async for event in stream.events()]
         await stream.close()
         assert rest == []
-        assert chat in fake.sessions and "session" not in metadata(fake, chat)
+        assert chat in fake.sessions and metadata(fake, chat).get("session") is None
         assert [(c["id"], c["session"]) for c in await provider.list_chats(USER)] == [(chat, None)]
         assert await provider.list_sessions() == []
         with pytest.raises(AgentError) as info:
@@ -770,5 +773,223 @@ def test_the_duplicate_check_and_the_replay_stay_with_the_session() -> None:
         await take(events, stream.events(), 2)
         await stream.close()
         assert [e[0] for e in events] == ["state", "state"]
+
+    run(test)
+
+
+# --- Review findings: races, failed writes and the scope of a chat ----------------------------
+
+def test_a_list_that_overlaps_a_change_does_not_replace_the_index() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        s1, first = await created(provider)
+        hold = asyncio.Event()
+        fake.hold_list = hold
+        listing = asyncio.create_task(provider.list_chats(USER))     # its snapshot: s1 has the first chat
+        await asyncio.sleep(0.2)
+        fake.hold_list = None
+        second = chat_of(await provider.select_chat(s1, new_chat()))
+        hold.set()
+        await listing                                                 # the old snapshot must not come back
+        s2, _ = await created(provider)
+        with pytest.raises(AgentError) as info:
+            await provider.select_chat(s2, {"chat": second})
+        assert info.value.status == 409 and info.value.body["error"] == "chat_in_use"
+        with pytest.raises(AgentError) as info:
+            await provider.delete_chat(second)
+        assert info.value.body["error"] == "chat_in_use"
+        assert chat_of(await provider.get_session(s1)) == second
+        assert {str(c["id"]): c["session"] for c in await provider.list_chats(USER)}[second] == s1
+        assert first in fake.sessions
+
+    run(test)
+
+
+def test_a_failed_release_of_the_old_chat_finishes_the_change() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        fake.fail_metadata = {first}                  # the old chat keeps the session data
+        changed = await provider.select_chat(sid, new_chat())
+        second = chat_of(changed)
+        await take(events, stream.events(), 2)
+        assert events[1] == ("chat", {"session": sid, "chat": changed["chat"]})
+        assert chat_of(await provider.get_session(sid)) == second
+        chats = {str(c["id"]): c["session"] for c in await provider.list_chats(USER)}
+        assert chats == {first: None, second: sid}
+        fake.fail_metadata = set()
+        await provider.delete_session(sid)            # releases each chat with the session data
+        await stream.close()
+        assert metadata(fake, first).get("session") is None and metadata(fake, second).get("session") is None
+        assert await provider.list_sessions() == []
+        with pytest.raises(AgentError) as info:
+            await provider.get_session(sid)
+        assert info.value.status == 404
+        await provider.delete_chat(first)
+        assert first not in fake.sessions
+
+    run(test)
+
+
+def test_the_old_chat_with_session_data_is_released_at_the_next_change() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        fake.fail_metadata = {first}
+        await provider.select_chat(sid, new_chat())
+        fake.fail_metadata = set()
+        await created(provider)                       # the next locked change
+        assert metadata(fake, first).get("session") is None
+
+    run(test)
+
+
+def test_release_works_when_opencode_merges_the_metadata() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        fake.merge_metadata = True
+        sid, first = await created(provider)
+        second = chat_of(await provider.select_chat(sid, new_chat()))
+        assert {str(c["id"]): c["session"] for c in await provider.list_chats(USER)} == {first: None, second: sid}
+        await provider.delete_session(sid)
+        restarted = provider_for(fake=fake)
+        try:
+            assert await restarted.list_sessions() == []
+            assert all(c["session"] is None for c in await restarted.list_chats(USER))
+        finally:
+            await restarted.close()
+
+    run(test)
+
+
+def test_a_change_of_the_chat_during_the_start_of_a_stream_moves_the_stream() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        fake.hold_events = asyncio.Event()
+        opening = asyncio.create_task(provider.open_session_stream(sid))   # it read the first chat
+        await asyncio.sleep(0.2)
+        changed = await provider.select_chat(sid, new_chat())
+        fake.hold_events.set()
+        stream = await opening
+        events: list[Event] = []
+        await take(events, stream.events(), 2)
+        assert events[1] == ("chat", {"session": sid, "chat": changed["chat"]})
+        fake.emit("session.execution.started", {"sessionID": chat_of(changed)})
+        await take(events, stream.events(), 3)
+        await stream.close()
+        assert events[2] == ("state", {"session": sid, "state": "working"})
+
+    run(test)
+
+
+def test_a_running_command_does_not_go_to_the_next_session() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        s1, chat = await created(provider)
+        await provider.send_command(s1, {"id": str(uuid.uuid4()), "text": "hello"})    # no stream sees its end
+        await provider.select_chat(s1, new_chat())
+        s2 = str((await provider.create_session({"client": "example", "user": USER, "chat": chat}))["id"])
+        events = await finish(fake, provider, s2, chat, [("session.execution.started", {}),
+                                                         ("session.text.ended", {"text": "Background."}),
+                                                         ("session.execution.succeeded", {})], 4)
+        assert events[2] == ("notice", {"session": s2, "kind": "background_result", "command_id": None,
+                                        "text": "Background."})
+        # A working chat with a command of another session in its context: no command for this session.
+        other = str(uuid.uuid4())
+        busy(fake, chat)
+        fake.context[chat] = [{"id": message_id(other), "type": "user", "text": "x"}]
+        events = await finish(fake, provider, s2, chat, [("session.execution.succeeded", {})], 2)
+        assert [e[0] for e in events] == ["state", "state"]
+
+    run(test)
+
+
+def test_a_failed_write_after_the_prompt_keeps_the_command() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider, instructions="Speak short.")
+        cid = str(uuid.uuid4())
+        fake.fail_metadata = {chat}
+        assert await provider.send_command(sid, {"id": cid, "text": "hello"}) == {"id": cid, "status": "accepted"}
+        fake.fail_metadata = set()
+        await provider.select_chat(sid, new_chat())
+        assert await provider.send_command(sid, {"id": cid, "text": "hello"}) == {"id": cid, "status": "duplicate"}
+        assert len(fake.prompts[chat]) == 1
+
+    run(test)
+
+
+def test_too_many_pages_of_the_list_is_an_error() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        await created(provider)
+        fake.endless_pages = True
+        with pytest.raises(AgentUnavailableError, match="pages"):
+            await provider.list_chats(USER)
+
+    run(test)
+
+
+def test_a_change_to_a_working_chat_gives_its_state_after_the_chat_event() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, _ = await created(provider)
+        free = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+        busy(fake, free)                               # a background turn runs in the chat
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        changed = await provider.select_chat(sid, {"chat": free})
+        await take(events, stream.events(), 3)
+        await stream.close()
+        assert events[1:] == [("chat", {"session": sid, "chat": changed["chat"]}),
+                              ("state", {"session": sid, "state": "working"})]
+
+    run(test)
+
+
+def test_a_chat_that_breaks_the_schema_is_not_listed() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        odd = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+        fake.sessions[""] = {**fake.sessions.pop(odd), "id": ""}      # an empty ID breaks Chat
+        assert [c["id"] for c in await provider.list_chats(USER)] == [chat]
+        assert [s["id"] for s in await provider.list_sessions()] == [sid]
+
+    run(test)
+
+
+def test_only_a_chat_in_the_folder_of_a_user_can_be_deleted_or_selected() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        outside = fake.add_chat(directory="/elsewhere/project")
+        legacy = fake.add_chat(directory=f"{ROOT}/project")
+        child = fake.add_chat(directory=f"{ROOT}/{USER}/example_project", parent=chat)
+        for target in (outside, legacy, child):
+            with pytest.raises(AgentError) as info:
+                await provider.delete_chat(target)
+            assert info.value.status == 404, target
+            with pytest.raises(AgentError) as info:
+                await provider.select_chat(sid, {"chat": target})
+            assert info.value.status == 404, target
+            assert target in fake.sessions
+
+    run(test)
+
+
+def test_a_workspace_name_is_not_trimmed() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        for name in ("x\n", "x/", "x/..", "../other_user/x", "a/../b"):
+            with pytest.raises(AgentError) as info:
+                await provider.create_session(request(workspace=name))
+            assert info.value.status == 400, name
+        session = await provider.create_session(request(workspace="./x"))
+        assert chat_field(session, "workspace") == "x"
+        assert str(chat_field(session, "workspace_path")).endswith(f"/{USER}/x")
+
+    run(test)
+
+
+def test_the_delete_of_a_working_session_is_allowed_and_keeps_the_chat() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        busy(fake, chat)
+        await provider.delete_session(sid)
+        assert chat in fake.sessions and metadata(fake, chat).get("session") is None
 
     run(test)

@@ -20,7 +20,7 @@ from .jsontypes import JsonObject, JsonValue
 
 Case = Callable[["Agent"], Awaitable[None]]
 
-EVENT_WAIT_S = 10.0     # the wait of a case for an event of a session stream
+EVENT_WAIT_S = 10.0     # CONTRACT_EVENT_WAIT: the wait of a case for an event or for the state idle
 
 
 class ContractError(Exception):
@@ -101,6 +101,17 @@ class Agent:
     async def first_event(self, session_id: str) -> tuple[str, JsonObject]:
         async with self.events(session_id) as stream:
             return await stream.next()
+
+    async def stop_command(self, session_id: str) -> None:
+        """Interrupt the command of the session and wait up to CONTRACT_EVENT_WAIT for the state idle."""
+        await self.call("POST", f"/sessions/{session_id}/interrupt")
+        end = asyncio.get_running_loop().time() + EVENT_WAIT_S
+        while True:
+            code, body = await self.call("GET", f"/sessions/{session_id}")
+            if code == 200 and isinstance(body, dict) and body.get("state") == "idle":
+                return
+            expect(asyncio.get_running_loop().time() < end, "the session is not idle after an interrupt")
+            await asyncio.sleep(0.2)
 
 
 class SessionEvents:
@@ -238,7 +249,7 @@ async def duplicate_command(agent: Agent) -> None:
     code, body = await agent.call("POST", f"/sessions/{session_id}/commands", command)
     expect(code == 202, f"the same command again gave {code}, not 202")
     expect(checked("CommandAccepted", body).get("status") == "duplicate", "the same command again is not a duplicate")
-    await agent.call("POST", f"/sessions/{session_id}/interrupt")
+    await agent.stop_command(session_id)
 
 
 async def delete_session_keeps_the_chat(agent: Agent) -> None:
@@ -349,7 +360,117 @@ async def chat_select_is_busy_while_a_command_runs(agent: Agent) -> None:
     expect(code == 202, f"a command gave {code}, not 202")
     code, body = await agent.select(session_id, await agent.new_chat())
     expect_error(code, body, 409, "busy", "a chat change while a command runs")
-    await agent.call("POST", f"/sessions/{session_id}/interrupt")
+    code, body = await agent.call("PUT", f"/sessions/{session_id}/settings", {"instructions": "Answer short."})
+    expect_error(code, body, 409, "busy", "a change of the settings while a command runs")
+    await agent.stop_command(session_id)
+
+
+async def workspace_traversal_is_refused(agent: Agent) -> None:
+    model = await agent.default_model()
+    for workspace in ("..", f"../{agent.other_user}/{agent.workspace}", f"{agent.workspace}/..", "a/../b",
+                      f"{agent.workspace}/", f"{agent.workspace}\n"):
+        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user,
+                                                            "workspace": workspace, "force": True, "model": model})
+        expect_error(code, body, 400, "bad_request", f"the workspace {workspace!r}")
+    session = await agent.new_session()
+    path = str(session_chat(session).get("workspace_path"))
+    expect(path.endswith(f"/{agent.user}/{agent.workspace}"),
+           f"the folder {path} of a chat does not end with <user>/<workspace>")
+
+
+async def chat_of_another_user_in_use_is_not_found(agent: Agent) -> None:
+    foreign = await agent.new_session(user=agent.other_user)      # its session keeps the chat
+    foreign_chat = str(session_chat(foreign)["id"])
+    session_id = await agent.new_session_id()
+    code, missing = await agent.select(session_id, {"chat": "no-such-chat"})
+    expect_error(code, missing, 404, "not_found", "the select of a missing chat")
+    code, body = await agent.select(session_id, {"chat": foreign_chat})
+    expect_error(code, body, 404, "not_found", "the select of a current chat of another user")
+    expect(body == missing, "a chat of another user and a missing chat give different answers")
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": foreign_chat})
+    expect_error(code, body, 404, "not_found", "a new session with a current chat of another user")
+
+
+async def missing_folder_needs_force(agent: Agent) -> None:
+    folder = f"contract-missing-{uuid.uuid4().hex[:12]}"
+    model = await agent.default_model()
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "workspace": folder,
+                                                        "force": False, "model": model})
+    expect_error(code, body, 404, "workspace_not_found", "a new chat in a missing folder without force")
+    session_id = await agent.new_session_id()
+    code, body = await agent.select(session_id, {"workspace": folder, "model": model})
+    expect_error(code, body, 404, "workspace_not_found", "a change to a new chat in a missing folder without force")
+
+
+async def create_needs_one_chat_choice(agent: Agent) -> None:
+    model = await agent.default_model()
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user})
+    expect_error(code, body, 400, "bad_request", "a new session with no chat")
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": "x",
+                                                        "workspace": agent.workspace, "model": model})
+    expect_error(code, body, 400, "bad_request", "a new session with an existing chat and a new chat")
+
+
+async def select_of_an_unknown_session_is_not_found(agent: Agent) -> None:
+    code, body = await agent.select("no-such-session", await agent.new_chat())
+    expect_error(code, body, 404, "not_found", "the select for a missing session")
+
+
+async def select_of_the_current_chat_changes_nothing(agent: Agent) -> None:
+    session = await agent.new_session()
+    session_id = str(session["id"])
+    current = str(session_chat(session)["id"])
+    async with agent.events(session_id) as stream:
+        await stream.next_of("state")
+        code, body = await agent.select(session_id, {"chat": current})
+        expect(code == 200, f"the select of the current chat gave {code}")
+        expect(session_chat(checked("Session", body)).get("id") == current, "the select of the current chat changed it")
+        code, body = await agent.select(session_id, await agent.new_chat())
+        expect(code == 200, f"POST /sessions/{{id}}/chat gave {code}")
+        second = session_chat(checked("Session", body)).get("id")
+        event_body = await stream.next_of("chat")
+        expect(session_chat(event_body).get("id") == second,
+               "the select of the current chat gave an event chat")
+
+
+async def settings_change_the_model_of_the_current_chat(agent: Agent) -> None:
+    code, body = await agent.call("GET", "/models")
+    models = checked("ModelList", body)
+    ids = [str(m.get("id")) for m in models["models"] if isinstance(m, dict)] if isinstance(models["models"], list) else []
+    other = next((m for m in ids if m != models["default"]), str(models["default"]))
+    session = await agent.new_session()
+    code, body = await agent.call("PUT", f"/sessions/{session['id']}/settings", {"model": other})
+    expect(code == 200, f"a change of the model gave {code}")
+    changed = session_chat(checked("Session", body))
+    expect(changed.get("model") == other and changed.get("id") == session_chat(session).get("id"),
+           "the change of the model did not change the current chat")
+
+
+async def duplicate_after_a_chat_change(agent: Agent) -> None:
+    session_id = await agent.new_session_id()
+    command: JsonObject = {"id": str(uuid.uuid4()), "text": "contract", "mode": "text"}
+    code, _ = await agent.call("POST", f"/sessions/{session_id}/commands", command)
+    expect(code == 202, f"a command gave {code}, not 202")
+    await agent.stop_command(session_id)
+    code, _ = await agent.select(session_id, await agent.new_chat())
+    expect(code == 200, f"a change of the chat gave {code}")
+    code, body = await agent.call("POST", f"/sessions/{session_id}/commands", command)
+    expect(code == 202, f"the same command after a change of the chat gave {code}, not 202")
+    expect(checked("CommandAccepted", body).get("status") == "duplicate",
+           "the same command after a change of the chat is not a duplicate")
+
+
+async def chat_keeps_its_workspace(agent: Agent) -> None:
+    session = await agent.new_session()
+    session_id = str(session["id"])
+    first = session_chat(session)
+    code, _ = await agent.select(session_id, {**await agent.new_chat(), "workspace": f"{agent.workspace}-second"})
+    expect(code == 200, f"a change to a chat in another workspace gave {code}")
+    code, body = await agent.select(session_id, {"chat": str(first["id"])})
+    expect(code == 200, f"the select of the first chat gave {code}")
+    back = session_chat(checked("Session", body))
+    expect((back.get("workspace"), back.get("workspace_path")) == (first.get("workspace"), first.get("workspace_path")),
+           "the first chat has another workspace after the changes")
 
 
 async def models_and_efforts(agent: Agent) -> None:
@@ -409,6 +530,15 @@ CASES: dict[str, Case] = {
     "chat_in_use": chat_in_use,
     "chat_of_another_user_is_not_found": chat_of_another_user_is_not_found,
     "chat_select_is_busy_while_a_command_runs": chat_select_is_busy_while_a_command_runs,
+    "workspace_traversal_is_refused": workspace_traversal_is_refused,
+    "chat_of_another_user_in_use_is_not_found": chat_of_another_user_in_use_is_not_found,
+    "missing_folder_needs_force": missing_folder_needs_force,
+    "create_needs_one_chat_choice": create_needs_one_chat_choice,
+    "select_of_an_unknown_session_is_not_found": select_of_an_unknown_session_is_not_found,
+    "select_of_the_current_chat_changes_nothing": select_of_the_current_chat_changes_nothing,
+    "settings_change_the_model_of_the_current_chat": settings_change_the_model_of_the_current_chat,
+    "duplicate_after_a_chat_change": duplicate_after_a_chat_change,
+    "chat_keeps_its_workspace": chat_keeps_its_workspace,
 }
 
 

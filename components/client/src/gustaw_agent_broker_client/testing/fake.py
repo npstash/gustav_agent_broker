@@ -74,9 +74,12 @@ def error(status: int, code: str, text: str) -> web.Response:
 
 
 def workspace_name(workspace: str) -> str | None:
-    """The folder of a workspace below the user root: ``/x``, ``./x`` and ``x`` give ``x``. None for another path."""
-    name = workspace.removeprefix("./").removeprefix("/")
-    if not name or "/" in name or name.startswith("."):
+    """The folder of a workspace below the user root: ``/x``, ``./x`` and ``x`` give ``x``. None for another path.
+
+    The rules of the broker: one folder, no first ``.``, no control character, nothing that is removed or trimmed.
+    """
+    name = workspace[2:] if workspace.startswith("./") else workspace.removeprefix("/")
+    if not name or "/" in name or name.startswith(".") or any(ord(c) < 32 or ord(c) == 127 for c in name):
         return None
     return name
 
@@ -103,6 +106,15 @@ class FakeBroker:
     chats: dict[str, JsonObject] = field(default_factory=dict)
     instructions: dict[str, str] = field(default_factory=dict)      # session ID -> the instructions of the client
     workspaces: set[tuple[str, str]] = field(default_factory=lambda: {("user-1", "x")})   # (user, folder)
+    # The models and the efforts of each agent; another value gives 400 invalid_setting. The first model is the default.
+    models: list[str] = field(default_factory=lambda: ["opus", "sonnet"])
+    efforts: list[str] = field(default_factory=lambda: ["low", "medium", "high"])
+    default_effort: str = "medium"
+    # Tool names that no session can have, and chats that no session can select: 400 unsupported_tools.
+    unsupported_tools: set[str] = field(default_factory=set)
+    unsupported_chats: set[str] = field(default_factory=set)
+    # The ID of the last command of each session: the same ID again gives duplicate.
+    last_command: dict[str, str] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
     # A forced error answer for the next request that is not a stream: (status, error value).
     fail_next: tuple[int, str] | None = None
@@ -193,6 +205,31 @@ class FakeBroker:
                                      "state": state, "tools": tools if tools is not None else {"allow": None, "deny": []},
                                      "chat": chat_id}
         return session_id
+
+    def change_chat(self, session_id: str, chat_id: str) -> None:
+        """Make a chat the current chat of a session and send the event ``chat``, e.g. to play ``/clear``."""
+        session = self.sessions[session_id]
+        session["chat"] = chat_id
+        self.push(session_id=session_id, event="chat", body={"agent": session["agent"], "session": session_id,
+                                                             "chat": self.chat_body(chat_id=chat_id)})
+
+    def _settings_error(self, body: JsonObject) -> web.Response | None:
+        """400 invalid_setting for a model or an effort that the fake does not have."""
+        if ("model" in body and body["model"] not in self.models) or (
+                "effort" in body and body["effort"] not in self.efforts):
+            return error(400, "invalid_setting", "unknown model or effort")
+        return None
+
+    def _tools_error(self, tools: JsonValue, chat_id: str | None) -> web.Response | None:
+        """400 unsupported_tools for a policy with a tool of ``unsupported_tools``, or a chat of ``unsupported_chats``."""
+        names: list[JsonValue] = []
+        if isinstance(tools, dict):
+            for key in ("allow", "deny"):
+                value = tools.get(key)
+                names += value if isinstance(value, list) else []
+        if any(name in self.unsupported_tools for name in names) or chat_id in self.unsupported_chats:
+            return error(400, "unsupported_tools", "the tool policy cannot be applied")
+        return None
 
     def owner(self, chat_id: str) -> str | None:
         """The ID of the session that has the chat as its current chat, or None."""
@@ -307,10 +344,13 @@ class FakeBroker:
         workspace = workspace_name(workspace=str(body["workspace"]))
         if workspace is None:
             return None, error(400, "bad_request", "the workspace must be one folder below the user root")
+        invalid = self._settings_error(body=body)
+        if invalid is not None:
+            return None, invalid
         if (user, workspace) not in self.workspaces and body.get("force") is not True:
             return None, error(404, "workspace_not_found", f"no folder {workspace}")
         return self.add_chat(agent=agent, user=user, workspace=workspace, model=str(body["model"]),
-                             effort=str(body.get("effort", "medium"))), None
+                             effort=str(body.get("effort", self.default_effort))), None
 
     async def _create(self, request: web.Request) -> web.Response:
         try:
@@ -318,11 +358,17 @@ class FakeBroker:
         except messages.MessageError as exc:
             return error(400, "bad_request", str(exc))
         agent = request.match_info["agent"]
+        refused = self._tools_error(tools=body.get("tools"), chat_id=None)
+        if refused is not None:
+            return refused
         chat_id, failed = self._chat_of(agent=agent, user=str(body["user"]), body=body)
         if failed is not None or chat_id is None:
             return failed or error(404, "not_found", "no such chat")
         if self.owner(chat_id=chat_id) is not None:
             return error(409, "chat_in_use", "another session has the chat")
+        refused = self._tools_error(tools=body.get("tools"), chat_id=chat_id)
+        if refused is not None:
+            return refused
         tools = body.get("tools")
         session_id = self.add_session(agent=agent, client=str(body["client"]), user=str(body["user"]), chat=chat_id,
                                       tools=tools if isinstance(tools, dict) else None)
@@ -331,13 +377,14 @@ class FakeBroker:
         return web.json_response(self.session_body(session_id=session_id), status=201)
 
     async def _select(self, request: web.Request) -> web.Response:
-        session = self._session(request)
-        if session is None:
-            return error(404, "not_found", "no session")
+        # As the broker: the check of the body comes before the search for the session.
         try:
             body = messages.validate("ChatSelectRequest", await request.json())
         except messages.MessageError as exc:
             return error(400, "bad_request", str(exc))
+        session = self._session(request)
+        if session is None:
+            return error(404, "not_found", "no session")
         if session["state"] == "working":
             return error(409, "busy", "a command runs")
         session_id = str(session["id"])
@@ -348,9 +395,10 @@ class FakeBroker:
             return failed or error(404, "not_found", "no such chat")
         if self.owner(chat_id=chat_id) is not None:
             return error(409, "chat_in_use", "another session has the chat")
-        session["chat"] = chat_id
-        self.push(session_id=session_id, event="chat", body={"agent": session["agent"], "session": session_id,
-                                                             "chat": self.chat_body(chat_id=chat_id)})
+        refused = self._tools_error(tools=session["tools"], chat_id=chat_id)
+        if refused is not None:
+            return refused
+        self.change_chat(session_id=session_id, chat_id=chat_id)
         return web.json_response(self.session_body(session_id=session_id))
 
     async def _chats(self, request: web.Request) -> web.Response:
@@ -373,22 +421,24 @@ class FakeBroker:
         return web.Response(status=204)
 
     async def _models(self, request: web.Request) -> web.Response:
-        return web.json_response(messages.validate("ModelList", {
-            "models": [{"id": "opus", "name": "Claude Opus"}, {"id": "sonnet", "name": "Claude Sonnet"}],
-            "default": "opus"}))
+        models: list[JsonValue] = [{"id": model, "name": f"Claude {model.title()}"} for model in self.models]
+        return web.json_response(messages.validate("ModelList", {"models": models, "default": self.models[0]}))
 
     async def _efforts(self, request: web.Request) -> web.Response:
-        return web.json_response(messages.validate("EffortList", {"efforts": ["low", "medium", "high"],
-                                                                  "default": "medium"}))
+        efforts: list[JsonValue] = list(self.efforts)
+        return web.json_response(messages.validate("EffortList", {"efforts": efforts, "default": self.default_effort}))
 
     async def _settings(self, request: web.Request) -> web.Response:
-        session = self._session(request)
-        if session is None:
-            return error(404, "not_found", "no session")
         try:
             body = messages.validate("SessionSettingsRequest", await request.json())
         except messages.MessageError as exc:
             return error(400, "bad_request", str(exc))
+        session = self._session(request)
+        if session is None:
+            return error(404, "not_found", "no session")
+        invalid = self._settings_error(body=body)
+        if invalid is not None:
+            return invalid
         if session["state"] == "working":
             return error(409, "busy", "a command runs")
         chat = self.chats[str(session["chat"])]
@@ -433,16 +483,32 @@ class FakeBroker:
         return web.Response(status=204)
 
     async def _command(self, request: web.Request) -> web.Response:
+        try:
+            body = messages.validate("CommandRequest", await request.json())
+        except messages.MessageError as exc:
+            return error(400, "bad_request", str(exc))
         session = self._session(request)
         if session is None:
             return error(404, "not_found", "no session")
-        body = messages.validate("CommandRequest", await request.json())
+        session_id = str(session["id"])
+        if self.last_command.get(session_id) == body["id"]:
+            return web.json_response(messages.validate("CommandAccepted", {"id": body["id"], "status": "duplicate"}),
+                                     status=202)
         if session["state"] == "working":
             return error(409, "busy", "a command runs")
+        self.last_command[session_id] = str(body["id"])
         session["state"] = "working"
-        self.push(str(session["id"]), "state", {"agent": session["agent"], "session": session["id"], "state": "working"})
+        self.push(session_id, "state", {"agent": session["agent"], "session": session_id, "state": "working"})
+        if body["text"] == "/clear":
+            # As an agent: a new chat in the workspace of the chat before, then the state idle.
+            old = self.chats[str(session["chat"])]
+            new = self.add_chat(agent=str(session["agent"]), user=str(old["user"]), workspace=str(old["workspace"]),
+                                model=str(old["model"]), effort=str(old["effort"]))
+            self.change_chat(session_id=session_id, chat_id=new)
+            session["state"] = "idle"
+            self.push(session_id, "state", {"agent": session["agent"], "session": session_id, "state": "idle"})
         if self.on_command is not None:
-            self.on_command(str(session["id"]), body)
+            self.on_command(session_id, body)
         return web.json_response(messages.validate("CommandAccepted", {"id": body["id"], "status": "accepted"}),
                                  status=202)
 

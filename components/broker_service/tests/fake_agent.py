@@ -24,20 +24,14 @@ CLOSE = b""   # an item of a stream queue: close the stream
 
 
 def workspace_of(path: str) -> str | None:
-    """The relative form of a workspace path below the user root. None for a path outside it, nested or the user root."""
-    parts: list[str] = []
-    for part in path.split("/"):
-        if part in ("", "."):
-            continue
-        if part == "..":
-            if not parts:
-                return None
-            parts.pop()
-            continue
-        parts.append(part)
-    if len(parts) != 1:
-        return None     # a nested path or the user root
-    return parts[0]
+    """The folder of a workspace below the user root: ``/x``, ``./x`` and ``x`` give ``x``. None for another path.
+
+    The rules of the broker: one folder, no first ``.``, no control character, nothing that is removed or trimmed.
+    """
+    name = path[2:] if path.startswith("./") else path.removeprefix("/")
+    if not name or "/" in name or name.startswith(".") or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        return None
+    return name
 
 
 def error(status: int, code: str, text: str) -> web.Response:
