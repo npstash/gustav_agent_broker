@@ -139,3 +139,8 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261214-23 Opus-5.5 667c8fbf72ac Provider opencode: a chat with data of a deleted session never makes the session again; the next change removes the data
 - 20261214-24 Opus-5.5 667c8fbf72ac Provider opencode: a change of the chat, a new session with an existing chat and the deletion of a session run to their end also when the request is cancelled
 - 20261214-25 Opus-5.5 667c8fbf72ac Provider opencode: the deletion of a working session interrupts the turn and waits up to INTERRUPT_WAIT for its end; else it gives 503 agent_unavailable and keeps the session
+- 20261214-26 Nestor 6f2150d8f127 The deletion of a session in the state working first stops the command, with notice command_dropped, then removes the session; this confirms 20261214-15
+- 20261214-27 Nestor 6f2150d8f127 A workspace name is not trimmed: x/ and a name with a line break give 400; this confirms 20261214-16
+- 20261214-28 Nestor 6f2150d8f127 Provider opencode: a list of more than PAGE_COUNT_MAX (100) pages of sessions of OpenCode gives 503 agent_unavailable; this confirms 20261214-20
+- 20261214-29 Nestor 6f2150d8f127 Provider opencode: the provider checks only folder names and does not detect a symbolic link at the level of the user root or of the workspace; this gap is accepted until each user has an own container
+- 20261214-30 Nestor 6f2150d8f127 An agent can refuse a select, a new session with an existing chat and the deletion of a chat with 409 chat_in_use also for a chat that is listed with session null while another session still holds it
