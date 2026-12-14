@@ -74,7 +74,10 @@ class AgentProvider(ABC):
 
     @abstractmethod
     async def set_session_settings(self, session_id: str, request: JsonObject) -> JsonObject:
-        """Change the model or the effort of a session. ``Session`` with the name of the agent in the broker."""
+        """Change the model or the effort of the current chat, or the instructions of a session.
+
+        ``Session`` with the name of the agent in the broker.
+        """
 
     @abstractmethod
     async def create_session(self, request: JsonObject) -> JsonObject:
@@ -85,12 +88,27 @@ class AgentProvider(ABC):
         """Each ``Session`` of the agent, with no filter."""
 
     @abstractmethod
+    async def list_chats(self, user: str) -> list[JsonObject]:
+        """Each ``Chat`` of a user. ``user`` is a checked user ID."""
+
+    @abstractmethod
+    async def select_chat(self, session_id: str, request: JsonObject) -> JsonObject:
+        """Make the chat of a checked ``ChatSelectRequest`` the current chat of a session. Give the ``Session``.
+
+        The session stream gets a ``chat`` event.
+        """
+
+    @abstractmethod
+    async def delete_chat(self, chat_id: str) -> None:
+        """Delete a chat that no session has as its current chat."""
+
+    @abstractmethod
     async def get_session(self, session_id: str) -> JsonObject:
         """``Session`` with its current state."""
 
     @abstractmethod
     async def delete_session(self, session_id: str) -> None:
-        """Delete the session at the agent."""
+        """Delete the session at the agent. Its chat stays."""
 
     @abstractmethod
     async def send_command(self, session_id: str, request: JsonObject) -> JsonObject:

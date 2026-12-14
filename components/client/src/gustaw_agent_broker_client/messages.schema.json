@@ -39,6 +39,11 @@
       "pattern": "(Z|\\+00:00)$",
       "description": "ISO 8601 date and time in UTC, for example 2026-11-16T10:00:00Z"
     },
+    "UserId": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,32}(?![\\s\\S])",
+      "description": "A user ID: 1 to 32 characters of a-z, 0-9, _ and -. The client names the user. Nobody checks who the client is."
+    },
     "CommandRequest": {
       "type": "object",
       "properties": {
@@ -231,45 +236,129 @@
     },
     "SessionCreateRequest": {
       "type": "object",
+      "description": "A new session. The first chat is an existing chat of the user (chat), or a new chat (workspace, model, effort, force).",
       "properties": {
         "client": {
           "type": "string",
           "minLength": 1,
           "description": "Client ID"
         },
-        "workspace": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Path relative to the workspace root of the agent"
+        "user": {
+          "$ref": "#/$defs/UserId"
         },
-        "force": {
-          "type": "boolean",
-          "default": false,
-          "description": "Create a workspace folder that does not exist"
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "A model ID of the agent (GET /models)"
-        },
-        "effort": {
-          "type": "string",
-          "minLength": 1,
-          "description": "An effort of the agent (GET /efforts). Without it: the default effort of the agent"
+        "tools": {
+          "$ref": "#/$defs/ToolPolicy",
+          "description": "Without it: each tool of the agent. Fixed for the life of the session"
         },
         "instructions": {
           "type": "string",
           "description": "The instructions of the client for the agent in this session, e.g. how to answer a spoken command. The agent keeps them with the session and adds them to its system prompt, or gives them to its model in another way. Without it: no instructions"
         },
-        "tools": {
-          "$ref": "#/$defs/ToolPolicy",
-          "description": "Without it: each tool of the agent. Fixed for the life of the session"
+        "chat": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An existing chat of the user (GET /chats). Not with workspace, model, effort or force"
+        },
+        "workspace": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: one folder directly under the user root of the agent, for example x"
+        },
+        "force": {
+          "type": "boolean",
+          "default": false,
+          "description": "A new chat: make the user root and the workspace folder if they do not exist"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: a model ID of the agent (GET /models)"
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: an effort of the agent (GET /efforts). Without it: the default effort of the agent"
         }
       },
       "required": [
         "client",
-        "workspace",
-        "model"
+        "user"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "chat"
+          ],
+          "properties": {
+            "workspace": false,
+            "force": false,
+            "model": false,
+            "effort": false
+          }
+        },
+        {
+          "required": [
+            "workspace",
+            "model"
+          ],
+          "properties": {
+            "chat": false
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "ChatSelectRequest": {
+      "type": "object",
+      "description": "The new current chat of a session: an existing chat of the user of the session (chat), or a new chat (workspace, model, effort, force).",
+      "properties": {
+        "chat": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An existing chat of the user (GET /chats). Not with workspace, model, effort or force"
+        },
+        "workspace": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: one folder directly under the user root of the agent, for example x"
+        },
+        "force": {
+          "type": "boolean",
+          "default": false,
+          "description": "A new chat: make the user root and the workspace folder if they do not exist"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: a model ID of the agent (GET /models)"
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A new chat: an effort of the agent (GET /efforts). Without it: the default effort of the agent"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "chat"
+          ],
+          "properties": {
+            "workspace": false,
+            "force": false,
+            "model": false,
+            "effort": false
+          }
+        },
+        {
+          "required": [
+            "workspace",
+            "model"
+          ],
+          "properties": {
+            "chat": false
+          }
+        }
       ],
       "additionalProperties": false
     },
@@ -309,15 +398,17 @@
     },
     "SessionSettingsRequest": {
       "type": "object",
-      "description": "A change of the model, the effort or the instructions of one session",
+      "description": "A change of the model or the effort of the current chat of a session, or of the instructions of the session",
       "properties": {
         "model": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Changes the current chat"
         },
         "effort": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Changes the current chat"
         },
         "instructions": {
           "type": "string",
@@ -376,7 +467,7 @@
         "default": {
           "type": "string",
           "minLength": 1,
-          "description": "DEFAULT_EFFORT of the agent: the effort of a session that gives none"
+          "description": "DEFAULT_EFFORT of the agent: the effort of a new chat that gives none"
         }
       },
       "required": [
@@ -385,8 +476,93 @@
       ],
       "additionalProperties": false
     },
+    "Chat": {
+      "type": "object",
+      "description": "A stored chat of one user in one workspace. The workspace does not change. The chat is the current chat of at most one session.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "user": {
+          "$ref": "#/$defs/UserId"
+        },
+        "workspace": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The folder below the user root, for example x"
+        },
+        "workspace_path": {
+          "type": "string",
+          "description": "The path that the agent uses"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Null if the chat has no title."
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcDateTime"
+        },
+        "last_modified": {
+          "$ref": "#/$defs/UtcDateTime"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The ID of the session that has this chat as its current chat. Null if no session has it."
+        }
+      },
+      "required": [
+        "id",
+        "agent",
+        "user",
+        "workspace",
+        "workspace_path",
+        "model",
+        "effort",
+        "title",
+        "created_at",
+        "last_modified",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "ChatList": {
+      "type": "object",
+      "properties": {
+        "chats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Chat"
+          }
+        }
+      },
+      "required": [
+        "chats"
+      ],
+      "additionalProperties": false
+    },
     "Session": {
       "type": "object",
+      "description": "A session of one client and one user. It has exactly one current chat. The session ID does not change.",
       "properties": {
         "id": {
           "type": "string",
@@ -397,61 +573,32 @@
           "minLength": 1
         },
         "client": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Client ID. Null for a session that another tool made."
-        },
-        "workspace": {
           "type": "string",
-          "description": "Relative form, for example x"
+          "minLength": 1,
+          "description": "Client ID"
         },
-        "workspace_path": {
-          "type": "string",
-          "description": "The path that the agent uses"
+        "user": {
+          "$ref": "#/$defs/UserId"
         },
         "state": {
           "$ref": "#/$defs/SessionState"
         },
-        "title": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Null if the session has no title."
-        },
-        "created_at": {
-          "$ref": "#/$defs/UtcDateTime"
-        },
-        "last_modified": {
-          "$ref": "#/$defs/UtcDateTime"
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "effort": {
-          "type": "string",
-          "minLength": 1
-        },
         "tools": {
           "$ref": "#/$defs/ToolPolicy"
+        },
+        "chat": {
+          "$ref": "#/$defs/Chat",
+          "description": "The current chat"
         }
       },
       "required": [
         "id",
         "agent",
         "client",
-        "workspace",
-        "workspace_path",
+        "user",
         "state",
-        "title",
-        "created_at",
-        "last_modified",
-        "model",
-        "effort",
-        "tools"
+        "tools",
+        "chat"
       ],
       "additionalProperties": false
     },
@@ -494,7 +641,8 @@
             "workspace_not_found",
             "agent_unavailable",
             "invalid_setting",
-            "unsupported_tools"
+            "unsupported_tools",
+            "chat_in_use"
           ]
         },
         "message": {
@@ -567,6 +715,13 @@
     "LogEvent": {
       "description": "Log event of the broker API. The broker adds the field agent; it is required.",
       "$ref": "#/$defs/AgentApiLogEvent",
+      "required": [
+        "agent"
+      ]
+    },
+    "ChatEvent": {
+      "description": "Chat event of the broker API: the new current chat of the session. The broker adds the field agent; it is required.",
+      "$ref": "#/$defs/AgentApiChatEvent",
       "required": [
         "agent"
       ]
@@ -785,6 +940,30 @@
         "level",
         "time",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    "AgentApiChatEvent": {
+      "description": "Chat event of the agent API (a session stream): the new current chat of the session. The field agent is optional.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the agent. Optional in the agent API: the broker writes it."
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Session ID"
+        },
+        "chat": {
+          "$ref": "#/$defs/Chat"
+        }
+      },
+      "required": [
+        "session",
+        "chat"
       ],
       "additionalProperties": false
     }

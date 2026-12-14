@@ -43,7 +43,10 @@ class UnauthorizedError(BrokerError):
 
 
 class NotFoundError(BrokerError):
-    """``404``. ``error`` tells what is missing, e.g. ``not_found`` or ``workspace_not_found``."""
+    """``404``. ``error`` tells what is missing, e.g. ``not_found`` or ``workspace_not_found``.
+
+    A chat that does not exist and a chat of another user give the same error.
+    """
 
 
 class WorkspaceNotFoundError(NotFoundError):
@@ -56,6 +59,10 @@ class SessionGoneError(NotFoundError):
 
 class BusyError(BrokerError):
     """``409`` ``busy``: a command runs in the session."""
+
+
+class ChatInUseError(BrokerError):
+    """``409`` ``chat_in_use``: another session has the chat as its current chat."""
 
 
 class AgentUnavailableError(BrokerError):
@@ -82,6 +89,8 @@ def error_for(status: int, code: ErrorCode | None, text: str) -> BrokerError:
             return WorkspaceNotFoundError(message, status, code)
         return NotFoundError(message, status, code)
     if status == 409:
+        if code is ErrorCode.CHAT_IN_USE:
+            return ChatInUseError(message, status, code)
         return BusyError(message, status, code)
     if status == 503:
         return AgentUnavailableError(message, status, code)

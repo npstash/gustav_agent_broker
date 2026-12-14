@@ -153,13 +153,21 @@ class AgentApiProvider(AgentProvider):
         return answer
 
     def _session_body(self, answer: JsonValue, where: str) -> JsonObject:
-        """A ``Session`` of the agent with the name of the agent in the configuration.
+        """A ``Session`` of the agent with the name of the agent in the configuration, also in its chat.
 
         The agent does not know its name in the broker. The broker writes ``agent``.
         """
         if not isinstance(answer, dict):
             raise AgentUnavailableError(f"{where}: the session is not an object")
-        return _checked("Session", {**answer, "agent": self._agent}, where)
+        chat = answer.get("chat")
+        named = {**chat, "agent": self._agent} if isinstance(chat, dict) else chat
+        return _checked("Session", {**answer, "agent": self._agent, "chat": named}, where)
+
+    def _chat_body(self, answer: JsonValue, where: str) -> JsonObject:
+        """A ``Chat`` of the agent with the name of the agent in the configuration."""
+        if not isinstance(answer, dict):
+            raise AgentUnavailableError(f"{where}: the chat is not an object")
+        return _checked("Chat", {**answer, "agent": self._agent}, where)
 
     async def status(self) -> JsonObject:
         return _checked("AgentStatus", await self._call("GET", "/status"), f"{self._agent}: status")
@@ -202,6 +210,23 @@ class AgentApiProvider(AgentProvider):
 
     async def delete_session(self, session_id: str) -> None:
         await self._call("DELETE", f"/sessions/{_part(session_id)}", ok=range(200, 300))
+
+    async def list_chats(self, user: str) -> list[JsonObject]:
+        where = f"{self._agent}: list chats"
+        answer = await self._call("GET", f"/chats?user={quote(user, safe='')}")
+        items = answer.get("chats") if isinstance(answer, dict) else None
+        if not isinstance(items, list):
+            raise AgentUnavailableError(f"{where}: the answer has no list of chats")
+        chats = [self._chat_body(answer=item, where=where) for item in items]
+        # The agent gives the chats of the user only. A chat of another user does not pass.
+        return [chat for chat in chats if chat.get("user") == user]
+
+    async def select_chat(self, session_id: str, request: JsonObject) -> JsonObject:
+        answer = await self._call("POST", f"/sessions/{_part(session_id)}/chat", body=request)
+        return self._session_body(answer, f"{self._agent}: select chat")
+
+    async def delete_chat(self, chat_id: str) -> None:
+        await self._call("DELETE", f"/chats/{_part(chat_id)}", ok=range(200, 300))
 
     async def send_command(self, session_id: str, request: JsonObject) -> JsonObject:
         answer = await self._call("POST", f"/sessions/{_part(session_id)}/commands", body=request, ok=(200, 202))

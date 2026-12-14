@@ -69,17 +69,16 @@ def make_tls_files(folder: Path, names: list[str] | None = None) -> TlsFiles:
     return files
 
 
-def session_body(agent: str, session_id: str, client: str | None, workspace: str, state: str = "idle",
-                 model: str = "opus", effort: str = "medium", tools: JsonObject | None = None) -> JsonObject:
-    return messages.validate("Session", {
-        "id": session_id, "agent": agent, "client": client, "workspace": workspace,
-        "workspace_path": f"/work/{workspace}", "state": state, "title": None,
-        "created_at": CREATED_AT, "last_modified": CREATED_AT, "model": model, "effort": effort,
-        "tools": tools if tools is not None else {"allow": None, "deny": []}})
-
-
 def error(status: int, code: str, text: str) -> web.Response:
     return web.json_response(messages.error_body(code, text), status=status)
+
+
+def workspace_name(workspace: str) -> str | None:
+    """The folder of a workspace below the user root: ``/x``, ``./x`` and ``x`` give ``x``. None for another path."""
+    name = workspace.removeprefix("./").removeprefix("/")
+    if not name or "/" in name or name.startswith("."):
+        return None
+    return name
 
 
 @dataclass
@@ -98,9 +97,12 @@ class FakeBroker:
     agents: dict[str, str] = field(default_factory=lambda: {"claude": "running", "opencode": "exited"})
     config: dict[str, dict[str, JsonValue]] = field(default_factory=lambda: {
         "claude": {"claude.model": "opus", "log.level": "INFO"}})
+    # Session ID -> id, agent, client, user, state, tools, and the ID of the current chat in "chat".
     sessions: dict[str, JsonObject] = field(default_factory=dict)
+    # Chat ID -> the Chat without the field session: the fake finds the session of a chat in ``sessions``.
+    chats: dict[str, JsonObject] = field(default_factory=dict)
     instructions: dict[str, str] = field(default_factory=dict)      # session ID -> the instructions of the client
-    workspaces: set[str] = field(default_factory=lambda: {"x", "."})
+    workspaces: set[tuple[str, str]] = field(default_factory=lambda: {("user-1", "x")})   # (user, folder)
     requests: list[Request] = field(default_factory=list)
     # A forced error answer for the next request that is not a stream: (status, error value).
     fail_next: tuple[int, str] | None = None
@@ -140,6 +142,9 @@ class FakeBroker:
             web.get("/agents/{agent}/models", self._models),
             web.get("/agents/{agent}/efforts", self._efforts),
             web.put("/agents/{agent}/sessions/{id}/settings", self._settings),
+            web.post("/agents/{agent}/sessions/{id}/chat", self._select),
+            web.get("/agents/{agent}/chats", self._chats),
+            web.delete("/agents/{agent}/chats/{chat}", self._delete_chat),
             web.post("/agents/{agent}/sessions", self._create),
             web.get("/agents/{agent}/sessions", self._list),
             web.get("/agents/{agent}/sessions/{id}", self._get),
@@ -164,13 +169,41 @@ class FakeBroker:
 
     # --- Control of the streams by a test ------------------------------------------
 
-    def add_session(self, agent: str, client: str | None = "client-1", workspace: str = "x",
+    def add_chat(self, agent: str, user: str = "user-1", workspace: str = "x", model: str = "opus",
+                 effort: str = "medium") -> str:
+        """Add a chat that no session has. Give its ID."""
+        self._next_id += 1
+        chat_id = f"chat_{self._next_id}"
+        self.workspaces.add((user, workspace))
+        self.chats[chat_id] = {
+            "id": chat_id, "agent": agent, "user": user, "workspace": workspace,
+            "workspace_path": f"/work/{user}/{workspace}", "model": model, "effort": effort, "title": None,
+            "created_at": CREATED_AT, "last_modified": CREATED_AT}
+        return chat_id
+
+    def add_session(self, agent: str, client: str = "client-1", user: str = "user-1", workspace: str = "x",
                     state: str = "idle", model: str = "opus", effort: str = "medium",
-                    tools: JsonObject | None = None) -> str:
+                    tools: JsonObject | None = None, chat: str | None = None) -> str:
+        """Add a session with a new chat, or with the chat ``chat``. Give its ID."""
+        chat_id = chat if chat is not None else self.add_chat(agent=agent, user=user, workspace=workspace, model=model,
+                                                              effort=effort)
         self._next_id += 1
         session_id = f"ses_{self._next_id}"
-        self.sessions[session_id] = session_body(agent, session_id, client, workspace, state, model, effort, tools)
+        self.sessions[session_id] = {"id": session_id, "agent": agent, "client": client, "user": user,
+                                     "state": state, "tools": tools if tools is not None else {"allow": None, "deny": []},
+                                     "chat": chat_id}
         return session_id
+
+    def owner(self, chat_id: str) -> str | None:
+        """The ID of the session that has the chat as its current chat, or None."""
+        return next((sid for sid, session in self.sessions.items() if session["chat"] == chat_id), None)
+
+    def chat_body(self, chat_id: str) -> JsonObject:
+        return messages.validate("Chat", {**self.chats[chat_id], "session": self.owner(chat_id=chat_id)})
+
+    def session_body(self, session_id: str) -> JsonObject:
+        session = self.sessions[session_id]
+        return messages.validate("Session", {**session, "chat": self.chat_body(chat_id=str(session["chat"]))})
 
     def open_streams(self, session_id: str) -> int:
         return len(self._streams[session_id])
@@ -260,22 +293,84 @@ class FakeBroker:
         return web.json_response(messages.validate(
             "ConfigSetResult", {"key": key, "value": body["value"], "applied": "at_restart"}))
 
+    def _chat_of(self, agent: str, user: str, body: JsonObject) -> tuple[str | None, web.Response | None]:
+        """The chat of a checked ``SessionCreateRequest`` or ``ChatSelectRequest``: an existing chat, or a new one.
+
+        Give the chat ID, or the error answer.
+        """
+        if "chat" in body:
+            chat_id = str(body["chat"])
+            chat = self.chats.get(chat_id)
+            if chat is None or chat["agent"] != agent or chat["user"] != user:
+                return None, error(404, "not_found", "no such chat")
+            return chat_id, None
+        workspace = workspace_name(workspace=str(body["workspace"]))
+        if workspace is None:
+            return None, error(400, "bad_request", "the workspace must be one folder below the user root")
+        if (user, workspace) not in self.workspaces and body.get("force") is not True:
+            return None, error(404, "workspace_not_found", f"no folder {workspace}")
+        return self.add_chat(agent=agent, user=user, workspace=workspace, model=str(body["model"]),
+                             effort=str(body.get("effort", "medium"))), None
+
     async def _create(self, request: web.Request) -> web.Response:
         try:
             body = messages.validate("SessionCreateRequest", await request.json())
         except messages.MessageError as exc:
             return error(400, "bad_request", str(exc))
-        workspace = str(body["workspace"]).strip("/") or "."
-        if workspace not in self.workspaces and not body.get("force", False):
-            return error(404, "workspace_not_found", f"no folder {workspace}")
-        self.workspaces.add(workspace)
+        agent = request.match_info["agent"]
+        chat_id, failed = self._chat_of(agent=agent, user=str(body["user"]), body=body)
+        if failed is not None or chat_id is None:
+            return failed or error(404, "not_found", "no such chat")
+        if self.owner(chat_id=chat_id) is not None:
+            return error(409, "chat_in_use", "another session has the chat")
         tools = body.get("tools")
-        session_id = self.add_session(request.match_info["agent"], str(body["client"]), workspace,
-                                      model=str(body["model"]), effort=str(body.get("effort", "medium")),
+        session_id = self.add_session(agent=agent, client=str(body["client"]), user=str(body["user"]), chat=chat_id,
                                       tools=tools if isinstance(tools, dict) else None)
         if isinstance(body.get("instructions"), str):
             self.instructions[session_id] = str(body["instructions"])
-        return web.json_response(self.sessions[session_id], status=201)
+        return web.json_response(self.session_body(session_id=session_id), status=201)
+
+    async def _select(self, request: web.Request) -> web.Response:
+        session = self._session(request)
+        if session is None:
+            return error(404, "not_found", "no session")
+        try:
+            body = messages.validate("ChatSelectRequest", await request.json())
+        except messages.MessageError as exc:
+            return error(400, "bad_request", str(exc))
+        if session["state"] == "working":
+            return error(409, "busy", "a command runs")
+        session_id = str(session["id"])
+        if body.get("chat") == session["chat"]:
+            return web.json_response(self.session_body(session_id=session_id))
+        chat_id, failed = self._chat_of(agent=str(session["agent"]), user=str(session["user"]), body=body)
+        if failed is not None or chat_id is None:
+            return failed or error(404, "not_found", "no such chat")
+        if self.owner(chat_id=chat_id) is not None:
+            return error(409, "chat_in_use", "another session has the chat")
+        session["chat"] = chat_id
+        self.push(session_id=session_id, event="chat", body={"agent": session["agent"], "session": session_id,
+                                                             "chat": self.chat_body(chat_id=chat_id)})
+        return web.json_response(self.session_body(session_id=session_id))
+
+    async def _chats(self, request: web.Request) -> web.Response:
+        user = request.query.get("user", "")
+        if not messages.is_user_id(value=user):
+            return error(400, "bad_request", "the query parameter user is required and must be a user ID")
+        agent = request.match_info["agent"]
+        chats: list[JsonValue] = [self.chat_body(chat_id=chat_id) for chat_id, chat in self.chats.items()
+                                  if chat["agent"] == agent and chat["user"] == user]
+        return web.json_response(messages.validate("ChatList", {"chats": chats}))
+
+    async def _delete_chat(self, request: web.Request) -> web.Response:
+        chat_id = request.match_info["chat"]
+        chat = self.chats.get(chat_id)
+        if chat is None or chat["agent"] != request.match_info["agent"]:
+            return error(404, "not_found", "no such chat")
+        if self.owner(chat_id=chat_id) is not None:
+            return error(409, "chat_in_use", "a session has the chat as its current chat")
+        del self.chats[chat_id]
+        return web.Response(status=204)
 
     async def _models(self, request: web.Request) -> web.Response:
         return web.json_response(messages.validate("ModelList", {
@@ -296,20 +391,25 @@ class FakeBroker:
             return error(400, "bad_request", str(exc))
         if session["state"] == "working":
             return error(409, "busy", "a command runs")
+        chat = self.chats[str(session["chat"])]
         for key in ("model", "effort"):
             if key in body:
-                session[key] = body[key]
+                chat[key] = body[key]
         if isinstance(body.get("instructions"), str):
             self.instructions[request.match_info["id"]] = str(body["instructions"])
-        return web.json_response(session)
+        return web.json_response(self.session_body(session_id=str(session["id"])))
 
     async def _list(self, request: web.Request) -> web.Response:
         client = request.query.get("client")
         if not client:
             return error(400, "bad_request", "client is required")
+        user = request.query.get("user")
+        if user is not None and not messages.is_user_id(value=user):
+            return error(400, "bad_request", "user is not a user ID")
         agent = request.match_info["agent"]
         sessions: list[JsonValue] = [
-            s for s in self.sessions.values() if s["agent"] == agent and s["client"] == client]
+            self.session_body(session_id=sid) for sid, s in self.sessions.items()
+            if s["agent"] == agent and s["client"] == client and (user is None or s["user"] == user)]
         return web.json_response(messages.validate("SessionList", {"sessions": sessions}))
 
     def _session(self, request: web.Request) -> JsonObject | None:
@@ -322,7 +422,7 @@ class FakeBroker:
         session = self._session(request)
         if session is None:
             return error(404, "not_found", "no session")
-        return web.json_response(session)
+        return web.json_response(self.session_body(session_id=str(session["id"])))
 
     async def _delete(self, request: web.Request) -> web.Response:
         session = self._session(request)

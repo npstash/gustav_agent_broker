@@ -4,6 +4,8 @@ The shapes come from the OpenAPI document of OpenCode 2.4.2 and from live probes
 The routes of the folders: ``GET /api/fs/list`` gives 200 for a folder and 404 with ``FileNotFoundError`` for a
 missing one (probed). ``POST /api/shell`` runs one command; the fake runs only ``mkdir -p -- <path>``.
 Assumption, not probed: the shape ``{"data": {"id", "status", "exitCode"}}`` of the shell answers.
+Assumption, not probed: ``PATCH /api/session/{id}`` changes the ``permissions`` of a session, and ``GET`` gives them.
+``patch_permissions`` False makes an OpenCode that keeps the rules: the provider must then refuse the chat.
 """
 from __future__ import annotations
 
@@ -41,6 +43,8 @@ class FakeOpencode:
         # GET /api/model gives an empty list and GET /api/model/default null for this count of requests of the list,
         # as at the first request to a location that OpenCode starts again.
         self.empty_model_lists = 0
+        # PATCH /api/session/{id} changes the permission rules. False: it keeps them, with no error.
+        self.patch_permissions = True
         self.port = 0
         self._runner: web.AppRunner | None = None
 
@@ -135,7 +139,21 @@ class FakeOpencode:
             return web.json_response({}, status=404)
         if "metadata" in body:
             found["metadata"] = body["metadata"]
+        if "permissions" in body and self.patch_permissions:
+            found["permissions"] = body["permissions"]
         return web.json_response({"data": found})
+
+    def add_chat(self, directory: str, metadata: JsonObject | None = None,
+                 permissions: list[JsonValue] | None = None) -> str:
+        """A session of OpenCode that another tool made in ``directory``. Give its ID."""
+        self._next += 1
+        sid = f"ses_{self._next}"
+        now = int(time.time() * 1000)
+        self.sessions[sid] = {"id": sid, "projectID": "p", "location": {"directory": directory},
+                              "model": {"id": "qwen3:4b-instruct", "providerID": "ollama", "variant": "default"},
+                              "metadata": metadata or {}, "permissions": permissions or [],
+                              "time": {"created": now, "updated": now}}
+        return sid
 
     async def _model(self, request: web.Request) -> web.Response:
         found = self._found(request)

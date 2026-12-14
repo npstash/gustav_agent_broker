@@ -18,4 +18,4 @@ def test_broker_passes_the_contract(tmp_path: Path, store: CredentialStore) -> N
 
     run(test, tmp_path, store)
     assert failed == {}, failed
-    assert len(BROKER_CASES) == 8
+    assert len(BROKER_CASES) == 15

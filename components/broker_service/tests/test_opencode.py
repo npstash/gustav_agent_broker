@@ -13,22 +13,28 @@ from fake_opencode import PASSWORD, FakeOpencode
 from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
 from gustaw_agent_broker_service.errors import AgentError, AgentUnavailableError
 from gustaw_agent_broker_service.opencode import (OpencodeProvider, command_id, last_turn, message_id, mkdir_command,
-                                           permission_rules, shell_ended)
-from gustaw_agent_broker_service.provider import Event
+                                                  permission_rules, shell_ended)
+from gustaw_agent_broker_service.provider import Event, UpstreamStream
 
 type Test = Callable[[FakeOpencode, OpencodeProvider], Coroutine[object, object, None]]
 
 
 ROOT = "/home/opencode/workspace"
+USER = "example_user"
+FOLDER = f"{ROOT}/{USER}/example_project"
+
+
+def provider_for(fake: FakeOpencode) -> OpencodeProvider:
+    return OpencodeProvider("opencode", fake.url, PASSWORD, 5.0, ROOT,
+                            folder_wait=0.5, folder_poll=0.01, model_wait=0.3, model_list_wait=0.3,
+                            model_poll=0.01)
 
 
 def run(test: Test) -> None:
     async def main() -> None:
         fake = FakeOpencode()
         await fake.start()
-        provider = OpencodeProvider("opencode", fake.url, PASSWORD, 5.0, ROOT,
-                                    folder_wait=0.5, folder_poll=0.01, model_wait=0.3, model_list_wait=0.3,
-                                    model_poll=0.01)
+        provider = provider_for(fake=fake)
         try:
             await test(fake, provider)
         finally:
@@ -38,9 +44,36 @@ def run(test: Test) -> None:
 
 
 def request(model: str = "cloudflare/@cf/openai/gpt-oss-20b", **extra: JsonValue) -> JsonObject:
-    body: JsonObject = {"client": "example", "workspace": "example_project", "force": True, "model": model}
+    body: JsonObject = {"client": "example", "user": USER, "workspace": "example_project", "force": True,
+                        "model": model}
     body.update(extra)
     return body
+
+
+def new_chat(workspace: str = "other_project", model: str = "cloudflare/@cf/openai/gpt-oss-20b") -> JsonObject:
+    return {"workspace": workspace, "force": True, "model": model}
+
+
+def chat_of(session: JsonObject) -> str:
+    """The ID of the current chat of a session: the ID of the session of OpenCode."""
+    chat = session["chat"]
+    assert isinstance(chat, dict)
+    return str(chat["id"])
+
+
+def chat_field(session: JsonObject, key: str) -> JsonValue:
+    """A field of the current chat of a session."""
+    chat = session["chat"]
+    assert isinstance(chat, dict)
+    return chat[key]
+
+
+async def created(provider: OpencodeProvider, **extra: JsonValue) -> tuple[str, str]:
+    """A new session: its ID and the ID of its chat."""
+    body = request()
+    body.update(extra)
+    session = await provider.create_session(body)
+    return str(session["id"]), chat_of(session)
 
 
 def test_message_and_command_ids_map_both_ways() -> None:
@@ -67,16 +100,27 @@ def test_models_efforts_and_a_new_session() -> None:
         assert {"id": "ollama/qwen3:4b-instruct", "name": "Qwen3 4B"} in models["models"]  # type: ignore[operator]
         assert await provider.list_efforts() == {"efforts": ["auto"], "default": "auto"}
         policy: JsonObject = {"allow": ["webfetch", "websearch"], "deny": []}
-        session = await provider.create_session(request(tools=policy))
-        method, path, body = fake.requests[-1]
-        assert (method, path) == ("POST", "/api/session") and isinstance(body, dict)
-        assert body["location"] == {"directory": "/home/opencode/workspace/example_project"}
+        session = await provider.create_session(request(tools=policy, instructions="Speak short."))
+        method, path, body = [r for r in fake.requests if r[:2] == ("POST", "/api/session")][-1]
+        assert isinstance(body, dict)
+        assert body["location"] == {"directory": FOLDER}
         assert body["model"] == {"id": "@cf/openai/gpt-oss-20b", "providerID": "cloudflare"}
         permissions = body["permissions"]
         assert isinstance(permissions, list) and permissions[0] == {"action": "*", "resource": "*", "effect": "deny"}
-        assert session["model"] == "cloudflare/@cf/openai/gpt-oss-20b" and session["effort"] == "auto"
-        assert session["tools"] == policy and session["client"] == "example" and session["workspace"] == "example_project"
-        assert session["agent"] == "opencode" and session["state"] == "idle"
+        metadata = body["metadata"]
+        assert isinstance(metadata, dict) and set(metadata) == {"session"}
+        data = metadata["session"]
+        assert isinstance(data, dict)
+        assert (data["id"], data["client"], data["user"], data["tools"], data["instructions"]) == (
+            session["id"], "example", USER, policy, "Speak short.")
+        chat = session["chat"]
+        assert isinstance(chat, dict)
+        assert str(session["id"]).startswith("bs_") and session["id"] != chat["id"]
+        assert chat["model"] == "cloudflare/@cf/openai/gpt-oss-20b" and chat["effort"] == "auto"
+        assert (chat["user"], chat["workspace"], chat["workspace_path"], chat["session"]) == (
+            USER, "example_project", FOLDER, session["id"])
+        assert session["tools"] == policy and session["client"] == "example" and session["user"] == USER
+        assert session["agent"] == "opencode" and session["state"] == "idle" and chat["agent"] == "opencode"
         assert [s["id"] for s in await provider.list_sessions()] == [session["id"]]
 
     run(test)
@@ -89,8 +133,9 @@ def test_a_missing_folder_needs_force() -> None:
         assert info.value.status == 404 and info.value.body["error"] == "workspace_not_found" and not fake.sessions
         assert fake.shell_commands == []                          # without force, no folder is made
         await provider.create_session(request(force=True))
-        assert "/home/opencode/workspace/example_project" in fake.folders
-        assert fake.shell_commands == [{"command": "mkdir -p -- /home/opencode/workspace/example_project"}]
+        assert FOLDER in fake.folders
+        # One command makes the user root and the workspace folder.
+        assert fake.shell_commands == [{"command": f"mkdir -p -- {FOLDER}"}]
         await provider.create_session(request(force=False))      # it exists now
         await provider.create_session(request(force=True))       # an existing folder needs no shell command
         assert len(fake.sessions) == 3 and len(fake.shell_commands) == 1
@@ -106,22 +151,25 @@ def test_invalid_settings_and_workspaces_are_refused() -> None:
             with pytest.raises(AgentError) as info:
                 await provider.create_session(bad)
             assert info.value.status == 400 and info.value.body["error"] == "invalid_setting"
+        for workspace in ("a/b", ".", "/", "./", ""):
+            with pytest.raises(AgentError) as info:
+                await provider.create_session(request(workspace=workspace))
+            assert info.value.status == 400 and info.value.body["error"] == "bad_request", workspace
         with pytest.raises(AgentError) as info:
-            await provider.create_session(request(workspace="a/b"))
+            await provider.create_session(request(user="Not Valid"))
         assert info.value.status == 400
-        assert not fake.sessions
+        assert not fake.sessions and fake.shell_commands == []
 
     run(test)
 
 
 def test_settings_change_the_model_and_refuse_a_working_session() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        session = await provider.create_session(request())
-        sid = str(session["id"])
+        sid, chat = await created(provider)
         changed = await provider.set_session_settings(sid, {"model": "ollama/qwen3:4b-instruct"})
-        assert changed["model"] == "ollama/qwen3:4b-instruct"
-        assert fake.requests[-2][1] == f"/api/session/{sid}/model"
-        fake.sessions[sid]["time"] = {"created": 1, "busy": 3, "idle": 2}
+        assert chat_of(changed) == chat and chat_field(changed, "model") == "ollama/qwen3:4b-instruct"
+        assert fake.requests[-2][1] == f"/api/session/{chat}/model"
+        fake.sessions[chat]["time"] = {"created": 1, "busy": 3, "idle": 2}
         with pytest.raises(AgentError) as info:
             await provider.set_session_settings(sid, {"model": "cloudflare/@cf/openai/gpt-oss-20b"})
         assert info.value.status == 409
@@ -131,23 +179,25 @@ def test_settings_change_the_model_and_refuse_a_working_session() -> None:
 
 def test_commands_and_duplicates() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         assert await provider.send_command(sid, {"id": cid, "text": "hello"}) == {"id": cid, "status": "accepted"}
-        assert fake.prompts[sid] == [{"id": message_id(cid), "text": "hello"}]
+        assert fake.prompts[chat] == [{"id": message_id(cid), "text": "hello"}]
         assert await provider.send_command(sid, {"id": cid, "text": "hello"}) == {"id": cid, "status": "duplicate"}
+        assert len(fake.prompts[chat]) == 1
 
     run(test)
 
 
 def test_instructions_go_in_front_of_the_first_command_and_again_after_a_change() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request(instructions="Speak short.")))["id"])
+        sid, chat = await created(provider, instructions="Speak short.")
         texts: list[str] = []
 
         async def send(text: str) -> None:
             await provider.send_command(sid, {"id": str(uuid.uuid4()), "text": text})
-            texts.append(str(fake.prompts[sid][-1]["text"]))
+            current = chat_of(await provider.get_session(sid))
+            texts.append(str(fake.prompts[current][-1]["text"]))
 
         await send("one")
         await send("two")
@@ -156,10 +206,14 @@ def test_instructions_go_in_front_of_the_first_command_and_again_after_a_change(
         await provider.set_session_settings(sid, {"instructions": "Speak long."})
         await send("four")
         await send("five")
-        assert texts == ["Speak short.\n\none", "two", "three", "Speak long.\n\nfour", "five"]
-        plain = str((await provider.create_session(request()))["id"])
+        await provider.select_chat(sid, new_chat())                # the model of the new chat did not get them
+        await send("six")
+        await send("seven")
+        assert texts == ["Speak short.\n\none", "two", "three", "Speak long.\n\nfour", "five", "Speak long.\n\nsix",
+                         "seven"]
+        plain, plain_chat = await created(provider)
         await provider.send_command(plain, {"id": str(uuid.uuid4()), "text": "hello"})
-        assert fake.prompts[plain][-1]["text"] == "hello"
+        assert fake.prompts[plain_chat][-1]["text"] == "hello"
 
     run(test)
 
@@ -172,22 +226,22 @@ async def take(events: list[Event], stream_events: object, count: int) -> None:
 
 def test_the_session_stream_maps_the_events_of_opencode() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         stream = await provider.open_session_stream(sid)
         events: list[Event] = []
         reader = asyncio.create_task(take(events, stream.events(), 7))
         await asyncio.sleep(0.2)
         other: JsonObject = {"sessionID": "ses_other"}
-        fake.emit("session.execution.started", other)                  # another session: no event
-        fake.emit("session.inbox.delivered", {"sessionID": sid, "inboxID": message_id(cid)})
-        fake.emit("session.execution.started", {"sessionID": sid})
-        fake.emit("session.tool.called", {"sessionID": sid, "id": "t1"})
-        fake.emit("session.text.ended", {"sessionID": sid, "text": "PONG"})
-        fake.emit("session.execution.succeeded", {"sessionID": sid})
+        fake.emit("session.execution.started", other)                  # another chat: no event
+        fake.emit("session.inbox.delivered", {"sessionID": chat, "inboxID": message_id(cid)})
+        fake.emit("session.execution.started", {"sessionID": chat})
+        fake.emit("session.tool.called", {"sessionID": chat, "id": "t1"})
+        fake.emit("session.text.ended", {"sessionID": chat, "text": "PONG"})
+        fake.emit("session.execution.succeeded", {"sessionID": chat})
         second = str(uuid.uuid4())
-        fake.emit("session.inbox.delivered", {"sessionID": sid, "inboxID": message_id(second)})
-        fake.emit("session.execution.failed", {"sessionID": sid, "error": {"message": "rate limit"}})
+        fake.emit("session.inbox.delivered", {"sessionID": chat, "inboxID": message_id(second)})
+        fake.emit("session.execution.failed", {"sessionID": chat, "error": {"message": "rate limit"}})
         await asyncio.wait_for(reader, 5)
         await stream.close()
         kinds = [e[0] for e in events]
@@ -201,12 +255,12 @@ def test_the_session_stream_maps_the_events_of_opencode() -> None:
 
 def test_a_new_stream_gives_the_last_reply_again() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         now = int(time.time() * 1000)
-        fake.context[sid] = [{"id": message_id(cid), "type": "user", "text": "hi"},
-                             {"id": "msg_a", "type": "assistant", "time": {"completed": now},
-                              "content": [{"type": "reasoning", "text": "x"}, {"type": "text", "text": "Done"}]}]
+        fake.context[chat] = [{"id": message_id(cid), "type": "user", "text": "hi"},
+                              {"id": "msg_a", "type": "assistant", "time": {"completed": now},
+                               "content": [{"type": "reasoning", "text": "x"}, {"type": "text", "text": "Done"}]}]
         stream = await provider.open_session_stream(sid)
         events: list[Event] = []
         await take(events, stream.events(), 2)
@@ -220,8 +274,8 @@ def test_a_folder_name_is_one_quoted_word_of_the_shell_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
         name = "it's $(touch x); `id` \"y\" && z"
         session = await provider.create_session(request(workspace=name))
-        path = f"{ROOT}/{name}"
-        assert path in fake.folders and session["workspace_path"] == path
+        path = f"{ROOT}/{USER}/{name}"
+        assert path in fake.folders and chat_field(session, "workspace_path") == path
         command = str(fake.shell_commands[0]["command"])
         assert shlex.split(command) == ["mkdir", "-p", "--", path]
         assert command == mkdir_command(path)
@@ -272,22 +326,29 @@ def test_end_of_a_shell_command() -> None:
     assert not shell_ended({"data": None}) and not shell_ended(None)
 
 
-def busy(fake: FakeOpencode, sid: str) -> None:
-    """Mark the fake session as working: busy after the last idle."""
-    times = fake.sessions[sid]["time"]
+def metadata(fake: FakeOpencode, chat: str) -> JsonObject:
+    """The metadata of a chat at the fake OpenCode."""
+    meta = fake.sessions[chat]["metadata"]
+    assert isinstance(meta, dict)
+    return meta
+
+
+def busy(fake: FakeOpencode, chat: str) -> None:
+    """Mark the fake chat as working: busy after the last idle."""
+    times = fake.sessions[chat]["time"]
     assert isinstance(times, dict)
     times["busy"] = int(time.time() * 1000)
 
 
-async def finish(fake: FakeOpencode, provider: OpencodeProvider, sid: str, emitted: list[tuple[str, JsonObject]],
-                 count: int) -> list[Event]:
-    """Open a session stream, emit the events of OpenCode, and give ``count`` events of the stream."""
+async def finish(fake: FakeOpencode, provider: OpencodeProvider, sid: str, chat: str,
+                 emitted: list[tuple[str, JsonObject]], count: int) -> list[Event]:
+    """Open a session stream, emit the events of OpenCode for the chat, and give ``count`` events of the stream."""
     stream = await provider.open_session_stream(sid)
     events: list[Event] = []
     reader = asyncio.create_task(take(events, stream.events(), count))
     await asyncio.sleep(0.2)
     for kind, data in emitted:
-        fake.emit(kind, {"sessionID": sid, **data})
+        fake.emit(kind, {"sessionID": chat, **data})
     await asyncio.wait_for(reader, 5)
     await stream.close()
     return events
@@ -295,12 +356,12 @@ async def finish(fake: FakeOpencode, provider: OpencodeProvider, sid: str, emitt
 
 def test_a_stream_that_opens_after_the_delivery_gives_the_reply() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         await provider.send_command(sid, {"id": cid, "text": "hello"})
-        busy(fake, sid)       # OpenCode delivered the command before the stream opened: no inbox.delivered
-        events = await finish(fake, provider, sid, [("session.text.ended", {"text": "PONG"}),
-                                                    ("session.execution.succeeded", {})], 3)
+        busy(fake, chat)       # OpenCode delivered the command before the stream opened: no inbox.delivered
+        events = await finish(fake, provider, sid, chat, [("session.text.ended", {"text": "PONG"}),
+                                                          ("session.execution.succeeded", {})], 3)
         assert events[0] == ("state", {"session": sid, "state": "working"})
         assert events[1] == ("reply", {"session": sid, "command_id": cid, "message": "PONG"})
         assert events[2] == ("state", {"session": sid, "state": "idle"})
@@ -310,12 +371,12 @@ def test_a_stream_that_opens_after_the_delivery_gives_the_reply() -> None:
 
 def test_a_stream_that_opens_before_the_start_keeps_the_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
-        await provider.send_command(sid, {"id": cid, "text": "hello"})   # the session is still idle at OpenCode
-        events = await finish(fake, provider, sid, [("session.execution.started", {}),
-                                                    ("session.text.ended", {"text": "PONG"}),
-                                                    ("session.execution.succeeded", {})], 4)
+        await provider.send_command(sid, {"id": cid, "text": "hello"})   # the chat is still idle at OpenCode
+        events = await finish(fake, provider, sid, chat, [("session.execution.started", {}),
+                                                          ("session.text.ended", {"text": "PONG"}),
+                                                          ("session.execution.succeeded", {})], 4)
         assert [e[0] for e in events] == ["state", "state", "reply", "state"]
         assert events[2][1]["command_id"] == cid
 
@@ -324,11 +385,11 @@ def test_a_stream_that_opens_before_the_start_keeps_the_command() -> None:
 
 def test_a_failure_without_the_delivery_names_the_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         await provider.send_command(sid, {"id": cid, "text": "hello"})
-        busy(fake, sid)
-        events = await finish(fake, provider, sid, [("session.execution.failed", {"error": {"message": "x"}})], 3)
+        busy(fake, chat)
+        events = await finish(fake, provider, sid, chat, [("session.execution.failed", {"error": {"message": "x"}})], 3)
         assert events[1][0] == "notice" and events[1][1]["command_id"] == cid
         assert events[1][1]["kind"] == "command_failed"
 
@@ -337,12 +398,12 @@ def test_a_failure_without_the_delivery_names_the_command() -> None:
 
 def test_after_a_restart_the_stream_reads_the_command_from_the_context() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
-        busy(fake, sid)       # a command of the broker before its restart: this provider does not know it
-        fake.context[sid] = [{"id": message_id(cid), "type": "user", "text": "hello"}]
-        events = await finish(fake, provider, sid, [("session.text.ended", {"text": "PONG"}),
-                                                    ("session.execution.succeeded", {})], 3)
+        busy(fake, chat)       # a command of the broker before its restart: this provider does not know it
+        fake.context[chat] = [{"id": message_id(cid), "type": "user", "text": "hello"}]
+        events = await finish(fake, provider, sid, chat, [("session.text.ended", {"text": "PONG"}),
+                                                          ("session.execution.succeeded", {})], 3)
         assert events[1] == ("reply", {"session": sid, "command_id": cid, "message": "PONG"})
 
     run(test)
@@ -350,13 +411,13 @@ def test_after_a_restart_the_stream_reads_the_command_from_the_context() -> None
 
 def test_a_missed_text_comes_from_the_context() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         await provider.send_command(sid, {"id": cid, "text": "hello"})
-        busy(fake, sid)
-        fake.context[sid] = [{"id": message_id(cid), "type": "user", "text": "hello"},
-                             {"id": "msg_a", "type": "assistant", "content": [{"type": "text", "text": "Late"}]}]
-        events = await finish(fake, provider, sid, [("session.execution.succeeded", {})], 3)
+        busy(fake, chat)
+        fake.context[chat] = [{"id": message_id(cid), "type": "user", "text": "hello"},
+                              {"id": "msg_a", "type": "assistant", "content": [{"type": "text", "text": "Late"}]}]
+        events = await finish(fake, provider, sid, chat, [("session.execution.succeeded", {})], 3)
         assert events[1] == ("reply", {"session": sid, "command_id": cid, "message": "Late"})
 
     run(test)
@@ -364,11 +425,11 @@ def test_a_missed_text_comes_from_the_context() -> None:
 
 def test_a_failed_prompt_leaves_no_running_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         with pytest.raises(AgentUnavailableError):
             await provider.send_command(sid, {"id": str(uuid.uuid4()), "text": "fail"})
-        busy(fake, sid)
-        events = await finish(fake, provider, sid, [("session.execution.succeeded", {})], 2)
+        busy(fake, chat)
+        events = await finish(fake, provider, sid, chat, [("session.execution.succeeded", {})], 2)
         assert [e[0] for e in events] == ["state", "state"]     # no command of the broker: no reply
 
     run(test)
@@ -376,12 +437,12 @@ def test_a_failed_prompt_leaves_no_running_command() -> None:
 
 def test_retries_give_retry_status_and_no_thinking_until_output() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         await provider.send_command(sid, {"id": cid, "text": "hello"})
         error: JsonObject = {"type": "provider.transport", "message": "Timed out waiting for response headers"}
         at = 1795818090139
-        events = await finish(fake, provider, sid, [
+        events = await finish(fake, provider, sid, chat, [
             ("session.execution.started", {}),
             ("session.step.started", {}),                                             # the first try
             ("session.retry.scheduled", {"attempt": 2, "at": at, "error": error}),
@@ -404,10 +465,10 @@ def test_retries_give_retry_status_and_no_thinking_until_output() -> None:
 
 def test_a_retry_event_without_a_time_is_not_passed() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         await provider.send_command(sid, {"id": str(uuid.uuid4()), "text": "hello"})
-        events = await finish(fake, provider, sid, [("session.retry.scheduled", {"attempt": 2}),
-                                                    ("session.execution.failed", {"error": {"message": "x"}})], 3)
+        events = await finish(fake, provider, sid, chat, [("session.retry.scheduled", {"attempt": 2}),
+                                                          ("session.execution.failed", {"error": {"message": "x"}})], 3)
         assert [e[0] for e in events] == ["state", "notice", "state"]
 
     run(test)
@@ -459,8 +520,8 @@ def test_last_turn_of_the_context() -> None:
 
 def test_a_turn_without_a_command_gives_a_background_result_once() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
-        events = await finish(fake, provider, sid, [
+        sid, chat = await created(provider)
+        events = await finish(fake, provider, sid, chat, [
             ("session.inbox.delivered", {"inboxID": SYNTHETIC}),
             ("session.execution.started", {}),
             ("session.text.ended", {"text": "Here is the joke."}),
@@ -470,11 +531,11 @@ def test_a_turn_without_a_command_gives_a_background_result_once() -> None:
                                 "text": "Here is the joke."}
         # A new stream does not get it again: a stream got it.
         earlier = int(time.time() * 1000) - 1000         # the end of the turn, before the stream got the result
-        fake.context[sid] = [{"id": SYNTHETIC, "type": "synthetic", "text": "x"}, assistant("Here is the joke.", done=earlier)]
+        fake.context[chat] = [{"id": SYNTHETIC, "type": "synthetic", "text": "x"}, assistant("Here is the joke.", done=earlier)]
         stream = await provider.open_session_stream(sid)
         first: list[Event] = []
         await take(first, stream.events(), 1)
-        fake.emit("session.execution.started", {"sessionID": sid})
+        fake.emit("session.execution.started", {"sessionID": chat})
         await take(first, stream.events(), 2)
         await stream.close()
         assert [e[0] for e in first] == ["state", "state"]
@@ -484,10 +545,10 @@ def test_a_turn_without_a_command_gives_a_background_result_once() -> None:
 
 def test_a_new_stream_gives_a_background_result_that_no_stream_got() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
-        fake.context[sid] = [{"id": message_id(cid), "type": "user", "text": "hi"}, assistant("Later."),
-                             {"id": SYNTHETIC, "type": "synthetic", "text": "x"}, assistant("Joke")]
+        fake.context[chat] = [{"id": message_id(cid), "type": "user", "text": "hi"}, assistant("Later."),
+                              {"id": SYNTHETIC, "type": "synthetic", "text": "x"}, assistant("Joke")]
         stream = await provider.open_session_stream(sid)
         events: list[Event] = []
         await take(events, stream.events(), 2)
@@ -500,10 +561,10 @@ def test_a_new_stream_gives_a_background_result_that_no_stream_got() -> None:
 
 def test_a_synthetic_item_while_a_command_runs_gives_the_reply_of_the_command() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
+        sid, chat = await created(provider)
         cid = str(uuid.uuid4())
         await provider.send_command(sid, {"id": cid, "text": "hello"})
-        events = await finish(fake, provider, sid, [
+        events = await finish(fake, provider, sid, chat, [
             ("session.inbox.delivered", {"inboxID": message_id(cid)}),
             ("session.execution.started", {}),
             ("session.inbox.delivered", {"inboxID": SYNTHETIC}),
@@ -516,11 +577,198 @@ def test_a_synthetic_item_while_a_command_runs_gives_the_reply_of_the_command() 
 
 def test_a_turn_without_a_command_and_without_text_gives_no_notice() -> None:
     async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
-        sid = str((await provider.create_session(request()))["id"])
-        events = await finish(fake, provider, sid, [
+        sid, chat = await created(provider)
+        events = await finish(fake, provider, sid, chat, [
             ("session.inbox.delivered", {"inboxID": SYNTHETIC}),
             ("session.execution.started", {}),
             ("session.execution.succeeded", {})], 3)
         assert [e[0] for e in events] == ["state", "state", "state"]
+
+    run(test)
+
+
+# --- Sessions and chats -------------------------------------------------------------------------
+
+def test_chats_of_a_user_are_the_sessions_of_opencode_in_the_folder_of_the_user() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        free = fake.add_chat(directory=f"{ROOT}/{USER}/notes")                 # another tool, no metadata
+        fake.add_chat(directory=f"{ROOT}/notes")                               # the root level: no user
+        fake.add_chat(directory=f"{ROOT}/{USER}")                              # the user root: not a workspace
+        fake.add_chat(directory=f"{ROOT}/{USER}/a/b")                          # nested
+        fake.add_chat(directory=f"{ROOT}/other_user/notes")                    # another user
+        fake.add_chat(directory="/elsewhere/x/y", metadata={"session": "not an object"})
+        chats = {str(c["id"]): c for c in await provider.list_chats(USER)}
+        assert set(chats) == {chat, free}
+        assert chats[chat]["session"] == sid and chats[free]["session"] is None
+        assert (chats[free]["user"], chats[free]["workspace"], chats[free]["workspace_path"]) == (
+            USER, "notes", f"{ROOT}/{USER}/notes")
+        assert [c["workspace"] for c in await provider.list_chats("other_user")] == ["notes"]
+        assert await provider.list_chats("nobody") == []
+        assert [s["id"] for s in await provider.list_sessions()] == [sid]
+
+    run(test)
+
+
+def test_the_index_of_the_sessions_comes_again_from_opencode_after_a_restart() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        restarted = provider_for(fake=fake)
+        try:
+            session = await restarted.get_session(sid)
+            assert chat_of(session) == chat and session["client"] == "example"
+            free = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+            other, _ = await created(restarted)
+            with pytest.raises(AgentError) as info:      # the index knows that the chat is the chat of sid
+                await restarted.select_chat(other, {"chat": chat})
+            assert info.value.status == 409 and info.value.body["error"] == "chat_in_use"
+            assert chat_of(await restarted.select_chat(other, {"chat": free})) == free
+            with pytest.raises(AgentError) as info:
+                await restarted.get_session("bs_unknown")
+            assert info.value.status == 404
+        finally:
+            await restarted.close()
+
+    run(test)
+
+
+def test_a_new_chat_moves_the_session_data_and_the_stream() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider, instructions="Speak short.")
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        changed = await provider.select_chat(sid, new_chat(workspace="other_project"))
+        second = chat_of(changed)
+        assert changed["id"] == sid and second != first
+        assert chat_field(changed, "workspace") == "other_project" and chat_field(changed, "session") == sid
+        await take(events, stream.events(), 2)
+        assert events[1] == ("chat", {"session": sid, "chat": changed["chat"]})
+        assert "session" not in metadata(fake, first)
+        data = metadata(fake, second)["session"]
+        assert isinstance(data, dict)
+        assert data["id"] == sid and data["instructions"] == "Speak short." and data["instructions_sent"] is False
+        cid = str(uuid.uuid4())
+        fake.emit("session.execution.started", {"sessionID": first})           # the old chat: no event
+        fake.emit("session.inbox.delivered", {"sessionID": second, "inboxID": message_id(cid)})
+        fake.emit("session.execution.started", {"sessionID": second})
+        fake.emit("session.text.ended", {"sessionID": second, "text": "PONG"})
+        fake.emit("session.execution.succeeded", {"sessionID": second})
+        await take(events, stream.events(), 5)
+        await stream.close()
+        assert events[2:] == [("state", {"session": sid, "state": "working"}),
+                              ("reply", {"session": sid, "command_id": cid, "message": "PONG"}),
+                              ("state", {"session": sid, "state": "idle"})]
+        chats = {str(c["id"]): c["session"] for c in await provider.list_chats(USER)}
+        assert chats == {first: None, second: sid}
+        back = await provider.select_chat(sid, {"chat": first})
+        assert chat_of(back) == first
+        assert await provider.select_chat(sid, {"chat": first}) == back     # the current chat: no change
+
+    run(test)
+
+
+def test_an_existing_chat_gets_the_tool_policy_of_the_session_or_is_refused() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        policy: JsonObject = {"allow": ["webfetch"], "deny": []}
+        sid, first = await created(provider, tools=policy)
+        free = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+        changed = await provider.select_chat(sid, {"chat": free})
+        assert chat_of(changed) == free and changed["tools"] == policy
+        assert fake.sessions[free]["permissions"] == permission_rules(policy)
+        assert ("PATCH", f"/api/session/{free}", {"permissions": permission_rules(policy)}) in fake.requests
+        fake.patch_permissions = False                 # an OpenCode that keeps the rules of a chat
+        other = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+        with pytest.raises(AgentError) as info:
+            await provider.select_chat(sid, {"chat": other})
+        assert info.value.status == 400 and info.value.body["error"] == "unsupported_tools"
+        assert chat_of(await provider.get_session(sid)) == free
+        assert "session" not in metadata(fake, other)
+        same = fake.add_chat(directory=f"{ROOT}/{USER}/notes", permissions=permission_rules(policy))
+        assert chat_of(await provider.select_chat(sid, {"chat": same})) == same     # the same rules: no change
+        with pytest.raises(AgentError) as info:
+            await provider.create_session(
+                {"client": "example", "user": USER, "chat": other, "tools": {"allow": None, "deny": ["shell"]}})
+        assert info.value.body["error"] == "unsupported_tools"
+
+    run(test)
+
+
+def test_chat_in_use_busy_and_a_chat_of_another_user() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        owner, taken = await created(provider)
+        sid, current = await created(provider)
+        for call in (provider.select_chat(sid, {"chat": taken}),
+                     provider.create_session({"client": "example", "user": USER, "chat": taken}),
+                     provider.delete_chat(taken)):
+            with pytest.raises(AgentError) as info:
+                await call
+            assert info.value.status == 409 and info.value.body["error"] == "chat_in_use"
+        foreign = fake.add_chat(directory=f"{ROOT}/other_user/notes")
+        outside = fake.add_chat(directory=f"{ROOT}/notes")
+        for chat in (foreign, outside, "ses_missing"):
+            for call in (provider.select_chat(sid, {"chat": chat}),
+                         provider.create_session({"client": "example", "user": USER, "chat": chat})):
+                with pytest.raises(AgentError) as info:
+                    await call
+                assert info.value.status == 404 and info.value.body["error"] == "not_found"
+        busy(fake, current)
+        with pytest.raises(AgentError) as info:
+            await provider.select_chat(sid, new_chat())
+        assert info.value.status == 409 and info.value.body["error"] == "busy"
+        with pytest.raises(AgentError) as info:
+            await provider.select_chat("bs_unknown", new_chat())
+        assert info.value.status == 404
+        assert chat_of(await provider.get_session(sid)) == current
+
+    run(test)
+
+
+def test_delete_of_a_session_keeps_the_chat_and_ends_the_stream() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, chat = await created(provider)
+        stream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        await provider.delete_session(sid)
+        rest = [event async for event in stream.events()]
+        await stream.close()
+        assert rest == []
+        assert chat in fake.sessions and "session" not in metadata(fake, chat)
+        assert [(c["id"], c["session"]) for c in await provider.list_chats(USER)] == [(chat, None)]
+        assert await provider.list_sessions() == []
+        with pytest.raises(AgentError) as info:
+            await provider.get_session(sid)
+        assert info.value.status == 404
+        await provider.delete_chat(chat)
+        assert chat not in fake.sessions
+        with pytest.raises(AgentError) as info:
+            await provider.delete_chat(chat)
+        assert info.value.status == 404
+
+    run(test)
+
+
+def test_the_duplicate_check_and_the_replay_stay_with_the_session() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        sid, first = await created(provider)
+        cid = str(uuid.uuid4())
+        await provider.send_command(sid, {"id": cid, "text": "hello"})
+        second = chat_of(await provider.select_chat(sid, new_chat()))
+        assert await provider.send_command(sid, {"id": cid, "text": "hello"}) == {"id": cid, "status": "duplicate"}
+        assert second not in fake.prompts
+        # A recent reply in a chat from before the chat became the current chat is not given again.
+        free = fake.add_chat(directory=f"{ROOT}/{USER}/notes")
+        other = str(uuid.uuid4())
+        fake.context[free] = [{"id": message_id(other), "type": "user", "text": "hi"},
+                              assistant("Old", done=int(time.time() * 1000) - 100)]
+        await provider.select_chat(sid, {"chat": free})
+        stream: UpstreamStream = await provider.open_session_stream(sid)
+        events: list[Event] = []
+        await take(events, stream.events(), 1)
+        fake.emit("session.execution.started", {"sessionID": free})
+        await take(events, stream.events(), 2)
+        await stream.close()
+        assert [e[0] for e in events] == ["state", "state"]
 
     run(test)

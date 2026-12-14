@@ -139,7 +139,9 @@ def test_disabled_agent_is_not_served(in_tmp: Path, store: CredentialStore) -> N
         async with rig.client() as bc:
             assert [a.name for a in await bc.list_agents()] == ["claude"]
         for method, path in (("GET", "/agents/opencode/config"), ("POST", "/agents/opencode/start"),
-                             ("GET", "/agents/opencode/sessions?client=c"), ("POST", "/agents/opencode/sessions")):
+                             ("GET", "/agents/opencode/sessions?client=c"), ("POST", "/agents/opencode/sessions"),
+                             ("GET", "/agents/opencode/chats?user=u"), ("DELETE", "/agents/opencode/chats/c"),
+                             ("POST", "/agents/opencode/sessions/s/chat")):
             status, _ = await rig.raw(method, path)
             assert status == 404, (method, path)
         assert rig.hostops.actions == []   # the container of a disabled agent is not touched
@@ -208,11 +210,14 @@ def test_models_efforts_and_settings_pass_through(in_tmp: Path, store: Credentia
             efforts = await bc.list_efforts("claude")
             assert efforts.default == "medium" and efforts.efforts == ("low", "medium", "high")
             policy = abc_.ToolPolicy(allow=("WebSearch",), deny=("Bash",))
-            sc = await bc.create_session("claude", "x", "sonnet", tools=policy, force=True)
-            assert sc.created is not None and sc.created.agent == "claude"
-            assert sc.created.model == "sonnet" and sc.created.effort == "medium" and sc.created.tools == policy
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="sonnet", force=True),
+                                         tools=policy)
+            assert sc.created is not None and sc.created.agent == "claude" and sc.created.chat.agent == "claude"
+            assert sc.created.chat.model == "sonnet" and sc.created.chat.effort == "medium"
+            assert sc.created.tools == policy
             changed = await sc.set_settings(effort="high")
-            assert changed.effort == "high" and changed.model == "sonnet" and changed.agent == "claude"
+            assert changed.chat.effort == "high" and changed.chat.model == "sonnet" and changed.agent == "claude"
+            assert changed.chat.id == sc.created.chat.id
             with pytest.raises(abc_.BadRequestError) as info:
                 await sc.set_settings(model="gpt")
             assert info.value.error is abc_.ErrorCode.INVALID_SETTING
@@ -227,18 +232,21 @@ def test_models_efforts_and_settings_pass_through(in_tmp: Path, store: Credentia
 def test_session_operations(in_tmp: Path, store: CredentialStore) -> None:
     async def test(rig: Rig) -> None:
         other = rig.agent.add_session(client="client-2")
-        rig.agent.add_session(client=None)   # a session that another tool made
+        rig.agent.add_chat()   # a chat that no session has
         async with rig.client() as bc:
-            sc = await bc.create_session("claude", "/x", "opus")
+            sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="/x", model="opus"))
             assert sc.created is not None
-            assert (sc.created.agent, sc.created.client, sc.created.workspace) == ("claude", "client-1", "x")
+            assert (sc.created.agent, sc.created.client, sc.created.user, sc.created.chat.workspace) == (
+                "claude", "client-1", "user-1", "x")
             session = await bc.get_session("claude", sc.session_id)
             # The broker writes the name of the configuration, not the name that the agent sends.
             assert (session.agent, rig.agent.sessions[sc.session_id]["agent"]) == ("claude", OWN_NAME)
+            assert (session.chat.agent, rig.agent.chats[session.chat.id]["agent"]) == ("claude", OWN_NAME)
             assert [s.id for s in await bc.list_sessions("claude")] == [sc.session_id]
             await sc.close()
             await bc.delete_session("claude", sc.session_id)
             assert sc.session_id not in rig.agent.sessions
+            assert session.chat.id in rig.agent.chats          # the chat stays
             assert await bc.list_sessions("claude") == []
             with pytest.raises(abc_.NotFoundError):
                 await bc.get_session("claude", sc.session_id)
@@ -255,8 +263,63 @@ def test_session_list_needs_the_client(in_tmp: Path, store: CredentialStore) -> 
         status, text = await rig.raw("GET", "/agents/claude/sessions?client=")
         assert status == 400
         rig.agent.add_session(client="c2")
+        rig.agent.add_session(client="c2", user="user-2")
         status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2")
-        assert status == 200 and [s["client"] for s in json.loads(text)["sessions"]] == ["c2"]
+        assert status == 200 and [s["client"] for s in json.loads(text)["sessions"]] == ["c2", "c2"]
+        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user=user-2")
+        assert status == 200 and [s["user"] for s in json.loads(text)["sessions"]] == ["user-2"]
+        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user=User%202")
+        assert status == 400 and json.loads(text)["error"] == "bad_request"
+    run(test, in_tmp, store)
+
+
+def test_chats_pass_through_and_the_chat_event_has_the_name_of_the_agent(in_tmp: Path, store: CredentialStore) -> None:
+    async def test(rig: Rig) -> None:
+        free = rig.agent.add_chat(workspace="notes")
+        rig.agent.add_chat(user="user-2")
+        async with rig.client() as bc:
+            chats = await bc.list_chats("claude", "user-1")
+            assert [(c.id, c.agent, c.session) for c in chats] == [(free, "claude", None)]
+            assert ("GET", "/chats?user=user-1") in rig.agent.requests
+            sc = await bc.create_session("claude", "user-1", abc_.ExistingChat(chat=free))
+            assert sc.created is not None and sc.created.chat.id == free and sc.created.chat.session == sc.session_id
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            changed = await sc.select_chat(abc_.NewChat(workspace="y", model="sonnet", force=True))
+            assert changed.id == sc.session_id and changed.chat.workspace == "y" and changed.chat.agent == "claude"
+            event = await next_item(items)
+            assert isinstance(event, abc_.ChatEvent)
+            # The agent sends its own name; the broker writes the name of the configuration, also in the chat.
+            assert (event.agent, event.session, event.chat) == ("claude", sc.session_id, changed.chat)
+            other = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
+            with pytest.raises(abc_.ChatInUseError):
+                await other.select_chat(abc_.ExistingChat(chat=changed.chat.id))
+            with pytest.raises(abc_.ChatInUseError):
+                await bc.delete_chat("claude", changed.chat.id)
+            await bc.delete_chat("claude", free)
+            assert free not in rig.agent.chats
+            with pytest.raises(abc_.NotFoundError):
+                await bc.delete_chat("claude", free)
+            await sc.close()
+            await other.close()
+    run(test, in_tmp, store)
+
+
+def test_clear_of_the_agent_gives_a_chat_event(in_tmp: Path, store: CredentialStore) -> None:
+    async def test(rig: Rig) -> None:
+        session_id = rig.agent.add_session()
+        first = str(rig.agent.sessions[session_id]["chat"])
+        async with rig.client() as bc:
+            sc = bc.session("claude", session_id)
+            items = sc.events()
+            assert isinstance(await next_item(items), abc_.StateEvent)
+            await sc.send_command(uuid.uuid4(), "/clear")
+            got = [await next_item(items) for _ in range(3)]
+            assert [type(e) for e in got] == [abc_.StateEvent, abc_.ChatEvent, abc_.StateEvent]
+            event = got[1]
+            assert isinstance(event, abc_.ChatEvent) and event.chat.id != first and event.chat.workspace == "x"
+            assert (await bc.get_session("claude", session_id)).chat.id == event.chat.id
+            await sc.close()
     run(test, in_tmp, store)
 
 
@@ -264,12 +327,15 @@ def test_workspace_errors_pass_through(in_tmp: Path, store: CredentialStore) -> 
     async def test(rig: Rig) -> None:
         async with rig.client() as bc:
             with pytest.raises(abc_.WorkspaceNotFoundError) as caught:
-                await bc.create_session("claude", "new_folder", "opus")
+                await bc.create_session("claude", "user-1", abc_.NewChat(workspace="new_folder", model="opus"))
             assert caught.value.status == 404 and caught.value.error is abc_.ErrorCode.WORKSPACE_NOT_FOUND
-            sc = await bc.create_session("claude", "new_folder", "opus", force=True)
-            assert sc.created is not None and sc.created.workspace == "new_folder"
-            with pytest.raises(abc_.BadRequestError):
-                await bc.create_session("claude", "../outside", "opus")
+            sc = await bc.create_session("claude", "user-1",
+                                         abc_.NewChat(workspace="new_folder", model="opus", force=True))
+            assert sc.created is not None and sc.created.chat.workspace == "new_folder"
+            for workspace in ("../outside", ".", "/"):
+                with pytest.raises(abc_.BadRequestError):
+                    await bc.create_session("claude", "user-1", abc_.NewChat(workspace=workspace, model="opus",
+                                                                             force=True))
             await sc.close()
     run(test, in_tmp, store)
 
@@ -297,6 +363,12 @@ def test_bad_requests(in_tmp: Path, store: CredentialStore) -> None:
             ("POST", f"/agents/claude/sessions/{session_id}/commands", "not json", 400, "bad_request"),
             ("POST", f"/agents/claude/sessions/{session_id}/commands", '{"id": "x", "text": "a"}', 400, "bad_request"),
             ("POST", "/agents/claude/sessions", '{"workspace": "x"}', 400, "bad_request"),
+            ("POST", "/agents/claude/sessions",
+             '{"client": "c", "user": "User", "workspace": "x", "model": "opus"}', 400, "bad_request"),
+            ("POST", f"/agents/claude/sessions/{session_id}/chat", '{"chat": "c", "workspace": "x"}', 400,
+             "bad_request"),
+            ("GET", "/agents/claude/chats", None, 400, "bad_request"),
+            ("GET", "/agents/claude/chats?user=a%0Ab", None, 400, "bad_request"),
             ("PUT", "/agents/claude/config/claude.model", '{"other": 1}', 400, "bad_request"),
             ("GET", "/agents/nobody/sessions?client=c", None, 404, "not_found"),
             ("GET", "/nothing", None, 404, "not_found"),
@@ -337,7 +409,10 @@ def test_agent_that_is_down_gives_503(in_tmp: Path, store: CredentialStore) -> N
             assert caught.value.status == 503 and caught.value.error is abc_.ErrorCode.AGENT_UNAVAILABLE
             sc = bc.session("claude", session_id)
             for call in (sc.send_command(uuid.uuid4(), "x"), sc.interrupt(), bc.get_config("claude"),
-                         bc.get_session("claude", session_id), bc.create_session("claude", "x", "opus")):
+                         bc.get_session("claude", session_id),
+                         bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus")),
+                         bc.list_chats("claude", "user-1"), sc.select_chat(abc_.ExistingChat(chat="c")),
+                         bc.delete_chat("claude", "c")):
                 with pytest.raises(abc_.AgentUnavailableError):
                     await call
             await until(lambda: isinstance(sc.last_error, abc_.AgentUnavailableError))
@@ -722,6 +797,8 @@ def test_dot_segments_of_a_url_do_not_change_the_path_at_the_agent(in_tmp: Path,
             ("GET", "/agents/claude/sessions/%2e%2e", None),            # else: GET /
             ("DELETE", "/agents/claude/sessions/%2e", None),            # else: DELETE /sessions/
             ("POST", "/agents/claude/sessions/%2e%2e/interrupt", None),
+            ("POST", "/agents/claude/sessions/%2e%2e/chat", '{"chat": "c"}'),     # else: POST /chat
+            ("DELETE", "/agents/claude/chats/%2e%2e", None),             # else: DELETE /
             ("GET", "/agents/claude/config/%2e%2e", None),
             ("GET", "/agents/claude/config/%2e%2e%2fstatus", None),
         ]

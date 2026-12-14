@@ -1,6 +1,7 @@
 """The message schema: the file, its references, and an example of each message."""
 import copy
 import datetime
+import json
 import uuid
 from importlib import resources
 
@@ -11,10 +12,14 @@ from gustaw_agent_broker_client import messages, models
 from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 CID = str(uuid.uuid4())
+CHAT: JsonObject = {
+    "id": "chat_1", "agent": "claude", "user": "anna", "workspace": "x", "workspace_path": "/repo/anna/x",
+    "model": "opus", "effort": "medium", "title": "Chat", "created_at": "2026-11-16T10:00:00Z",
+    "last_modified": "2026-11-16T10:05:00Z", "session": "ses_1",
+}
 SESSION: JsonObject = {
-    "id": "ses_1", "agent": "claude", "client": "voice", "workspace": "x", "workspace_path": "/repo/x",
-    "state": "idle", "title": "Chat", "created_at": "2026-11-16T10:00:00Z", "last_modified": "2026-11-16T10:05:00Z",
-    "model": "opus", "effort": "medium", "tools": {"allow": None, "deny": []},
+    "id": "ses_1", "agent": "claude", "client": "voice", "user": "anna", "state": "idle",
+    "tools": {"allow": None, "deny": []}, "chat": CHAT,
 }
 AGENT: JsonObject = {
     "name": "claude", "provider": "agent_api", "container_state": "running", "agent_state": "ok", "version": "1.0",
@@ -42,6 +47,7 @@ VALID: dict[str, list[JsonValue]] = {
     "AgentState": ["ok", "unreachable"],
     "UtcDateTime": ["2026-11-16T10:00:00Z", "2026-11-16T10:00:00.123456+00:00", "2016-12-31T23:59:60Z",
                     "2026-11-16T23:59:59.123456789Z"],
+    "UserId": ["anna", "a", "user_2-b", "x" * 32, "0"],
     "CommandRequest": [{"id": CID, "text": "hi"}, {"id": CID, "text": "hi", "mode": "voice"}],
     "CommandAccepted": [{"id": CID, "status": "accepted"}, {"id": CID, "status": "duplicate"}],
     "ConfigSetRequest": [{"value": 1}, {"value": None}],
@@ -54,20 +60,26 @@ VALID: dict[str, list[JsonValue]] = {
     "AgentResult": [{"agent": "claude", "container_state": "running"}, {"agent": "claude", "container_state": "exited"}],
     "AgentStatus": [{"uptime_s": 0, "version": "1.0", "open_sessions": 2}],
     "SessionCreateRequest": [
-        {"client": "voice", "workspace": "x", "model": "opus"},
-        {"client": "voice", "workspace": ".", "force": True, "model": "sonnet", "effort": "high",
-         "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}}],
+        {"client": "voice", "user": "anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user": "anna", "workspace": "x", "force": True, "model": "sonnet", "effort": "high",
+         "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}, "instructions": "Speak short."},
+        {"client": "voice", "user": "anna", "chat": "chat_1"},
+        {"client": "voice", "user": "anna", "chat": "chat_1", "tools": {"allow": None, "deny": []}}],
+    "ChatSelectRequest": [{"chat": "chat_1"}, {"workspace": "x", "model": "opus"},
+                          {"workspace": "y", "model": "opus", "effort": "low", "force": True}],
     "ToolPolicy": [{"allow": None, "deny": []}, {"allow": [], "deny": ["Bash"]}, {"allow": ["webfetch"], "deny": []}],
     "SessionSettingsRequest": [{"model": "sonnet"}, {"effort": "low"}, {"model": "opus", "effort": "max"}],
     "ModelList": [{"models": [], "default": "opus"}, {"models": [{"id": "opus", "name": "Claude Opus"}], "default": "opus"}],
     "EffortList": [{"efforts": ["auto"], "default": "auto"}, {"efforts": ["low", "medium"], "default": "medium"}],
-    "Session": [SESSION, with_value(SESSION, "client", None), with_value(SESSION, "title", None)],
+    "Chat": [CHAT, with_value(CHAT, "session", None), with_value(CHAT, "title", None)],
+    "ChatList": [{"chats": []}, {"chats": [CHAT, with_value(CHAT, "session", None)]}],
+    "Session": [SESSION, with_value(SESSION, "state", "working")],
     "SessionList": [{"sessions": []}, {"sessions": [SESSION]}],
     "SessionResult": [{"session_state": "idle"}],
     "ErrorResponse": [
         {"error": error, "message": "text"} for error in (
             "bad_request", "unauthorized", "not_found", "busy", "workspace_not_found", "agent_unavailable",
-            "invalid_setting", "unsupported_tools")],
+            "invalid_setting", "unsupported_tools", "chat_in_use")],
     "StateEvent": [{**SCOPE, "state": "working"}],
     "StatusEvent": [{**SCOPE, "kind": "activity", "text": "Reading a file", "language": "en"},
                     {**SCOPE, "kind": "retry", "text": "Timed out", "attempt": 2, "retry_at": "2026-11-16T10:00:00Z",
@@ -81,6 +93,7 @@ VALID: dict[str, list[JsonValue]] = {
         {"agent": "claude", "kind": "lifecycle", "command_id": None, "text": "Container started", "language": "en"},
     ],
     "LogEvent": [{"agent": "claude", "component": "api", "level": "INFO", "time": "10:00:00", "message": "up"}],
+    "ChatEvent": [{**SCOPE, "chat": CHAT}],
     # The events of the agent API: the field agent is optional.
     "AgentApiStateEvent": [{"session": "ses_1", "state": "working"}, {**SCOPE, "state": "idle"}],
     "AgentApiStatusEvent": [{"session": "ses_1", "kind": "activity", "text": "Reading a file"},
@@ -95,6 +108,7 @@ VALID: dict[str, list[JsonValue]] = {
         {"agent": "claude", "kind": "lifecycle", "command_id": None, "text": "Started"},
     ],
     "AgentApiLogEvent": [{"component": "api", "level": "INFO", "time": "10:00:00", "message": "up"}],
+    "AgentApiChatEvent": [{"session": "ses_1", "chat": CHAT}, {**SCOPE, "chat": with_value(CHAT, "agent", "local")}],
 }
 INVALID: dict[str, list[JsonValue]] = {
     "SessionState": ["busy", ""],
@@ -117,21 +131,39 @@ INVALID: dict[str, list[JsonValue]] = {
         {"agent": "claude"}, {"agent": "claude", "container_state": 1}, {"container_state": "running"},
         {"agent": "claude", "container_state": "stopped"}],
     "AgentStatus": [{"uptime_s": -1, "version": "1.0", "open_sessions": 2}, {"uptime_s": 0, "version": "1.0"}],
+    "UserId": ["", "Anna", "a b", "x" * 33, "a/b", "anna\n", "ann\u00e4", 7, None],
     "SessionCreateRequest": [
-        {"workspace": "x", "model": "opus"}, {"client": "voice", "model": "opus"},
-        {"client": "voice", "workspace": "x", "force": "yes", "model": "opus"},
-        {"client": "", "workspace": "x", "model": "opus"}, {"client": "voice", "workspace": "x"},
-        {"client": "voice", "workspace": "x", "model": ""}, {"client": "voice", "workspace": "x", "model": "opus",
-                                                            "tools": {"allow": ["a"]}}],
+        {"user": "anna", "workspace": "x", "model": "opus"}, {"client": "voice", "user": "anna", "model": "opus"},
+        {"client": "voice", "workspace": "x", "model": "opus"},                                  # no user
+        {"client": "voice", "user": "Anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user": "anna", "workspace": "x", "force": "yes", "model": "opus"},
+        {"client": "", "user": "anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user": "anna", "workspace": "x"},
+        {"client": "voice", "user": "anna", "workspace": "x", "model": ""},
+        {"client": "voice", "user": "anna", "workspace": "x", "model": "opus", "tools": {"allow": ["a"]}},
+        {"client": "voice", "user": "anna"},                                                     # no chat
+        {"client": "voice", "user": "anna", "chat": "chat_1", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user": "anna", "chat": "chat_1", "force": True},
+        {"client": "voice", "user": "anna", "chat": ""}],
+    "ChatSelectRequest": [{}, {"chat": ""}, {"workspace": "x"}, {"chat": "c", "effort": "low"},
+                          {"chat": "c", "workspace": "x", "model": "opus"}, {"chat": "c", "user": "anna"},
+                          {"workspace": "x", "model": "opus", "instructions": "x"}],
     "ToolPolicy": [{"allow": None}, {"deny": []}, {"allow": "all", "deny": []}, {"allow": ["a", "a"], "deny": []}],
     "SessionSettingsRequest": [{}, {"model": ""}, {"model": "opus", "tools": None}],
     "ModelList": [{"models": []}, {"models": [{"id": "opus"}], "default": "opus"}],
     "EffortList": [{"efforts": [], "default": "auto"}, {"efforts": ["auto"]}],
+    "Chat": [
+        without(CHAT, "model"), with_value(CHAT, "effort", ""), without(CHAT, "agent"), without(CHAT, "user"),
+        with_value(CHAT, "user", "Anna"), without(CHAT, "session"), with_value(CHAT, "session", ""),
+        without(CHAT, "title"), with_value(CHAT, "created_at", "2026-11-16T11:00:00+01:00"),
+        with_value(CHAT, "last_modified", "16.11.2026 10:05"), with_value(CHAT, "workspace", ""),
+        with_value(CHAT, "client", "voice")],
+    "ChatList": [{}, {"chats": [without(CHAT, "id")]}],
     "Session": [
-        without(SESSION, "model"), with_value(SESSION, "effort", ""), without(SESSION, "tools"),
-        without(SESSION, "agent"), with_value(SESSION, "state", "busy"), with_value(SESSION, "client", 1),
-        without(SESSION, "title"), with_value(SESSION, "created_at", "2026-11-16T11:00:00+01:00"),
-        with_value(SESSION, "last_modified", "16.11.2026 10:05")],
+        without(SESSION, "chat"), with_value(SESSION, "chat", without(CHAT, "model")), without(SESSION, "tools"),
+        without(SESSION, "agent"), with_value(SESSION, "state", "busy"), with_value(SESSION, "client", None),
+        without(SESSION, "user"), with_value(SESSION, "user", "Anna"), with_value(SESSION, "model", "opus"),
+        with_value(SESSION, "workspace", "x")],
     "SessionList": [{}, {"sessions": [without(SESSION, "id")]}],
     "SessionResult": [{}, {"session_state": "busy"}],
     "ErrorResponse": [{"error": "unknown", "message": "x"}, {"error": "busy"}],
@@ -150,6 +182,8 @@ INVALID: dict[str, list[JsonValue]] = {
     "LogEvent": [
         {"component": "api", "level": "INFO", "time": "10:00:00", "message": "up"},
         {"agent": "claude", "component": "api", "level": "LOUD", "time": "10:00:00", "message": "up"}],
+    "ChatEvent": [{"session": "ses_1", "chat": CHAT}, {**SCOPE}, {**SCOPE, "chat": without(CHAT, "id")},
+                  {**SCOPE, "chat": CHAT, "language": "en"}],
     "AgentApiStateEvent": [{"state": "idle"}, {"session": "ses_1", "state": "busy"},
                            {"session": "ses_1", "state": "idle", "extra": 1}],
     "AgentApiStatusEvent": [
@@ -165,6 +199,7 @@ INVALID: dict[str, list[JsonValue]] = {
         {"kind": "background_result", "command_id": None, "text": "x"}],                         # no session
     "AgentApiLogEvent": [{"component": "api", "level": "LOUD", "time": "10:00:00", "message": "up"},
                          {"agent": "", "component": "api", "level": "INFO", "time": "10:00:00", "message": "up"}],
+    "AgentApiChatEvent": [{"chat": CHAT}, {"session": "ses_1"}, {"session": "ses_1", "chat": CHAT, "extra": 1}],
 }
 
 
@@ -190,7 +225,8 @@ def test_invalid_examples(name: str) -> None:
 
 def test_the_changes_of_the_design() -> None:
     names = set(messages.message_names())
-    assert {"SessionCreateRequest", "Session", "SessionList", "AgentList", "AgentResult", "AgentStatus"} <= names
+    assert {"SessionCreateRequest", "Session", "SessionList", "AgentList", "AgentResult", "AgentStatus", "Chat",
+            "ChatList", "ChatSelectRequest", "UserId", "ChatEvent", "AgentApiChatEvent"} <= names
     assert not names & {"RestartResult", "ServerStatus"}
     assert messages.schema()["$id"] == "agent_broker/messages"
 
@@ -279,8 +315,25 @@ def test_date_time_check_works_without_an_extra_package() -> None:
 
 
 def test_leap_second_gives_a_session() -> None:
-    session = models.parse_session(with_value(SESSION, "created_at", "2016-12-31T23:59:60.5Z"))
-    assert session.created_at.isoformat() == "2016-12-31T23:59:59.500000+00:00"
+    session = models.parse_session(with_value(SESSION, "chat", with_value(CHAT, "created_at", "2016-12-31T23:59:60.5Z")))
+    assert session.chat.created_at.isoformat() == "2016-12-31T23:59:59.500000+00:00"
+
+
+def test_session_has_its_current_chat_and_a_chat_event_has_the_new_chat() -> None:
+    session = models.parse_session(SESSION)
+    assert (session.id, session.client, session.user, session.state) == ("ses_1", "voice", "anna", models.SessionState.IDLE)
+    assert (session.chat.id, session.chat.user, session.chat.workspace, session.chat.session) == (
+        "chat_1", "anna", "x", "ses_1")
+    assert models.parse_chat_list({"chats": [with_value(CHAT, "session", None)]})[0].session is None
+    event = models.parse_session_event("chat", '{"agent": "claude", "session": "ses_1", "chat": %s}' % json.dumps(CHAT))
+    assert isinstance(event, models.ChatEvent) and event.chat == session.chat
+    with pytest.raises(messages.MessageError):
+        models.parse_broker_event("chat", json.dumps({**SCOPE, "chat": CHAT}))   # not an event of the broker stream
+
+
+def test_user_id_check() -> None:
+    assert messages.is_user_id("anna") and messages.is_user_id("a_b-9")
+    assert not messages.is_user_id("anna\n") and not messages.is_user_id("") and not messages.is_user_id("x" * 33)
 
 
 def test_summary_of_an_error_has_no_content_of_the_message() -> None:
