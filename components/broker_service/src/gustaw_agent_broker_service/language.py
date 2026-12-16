@@ -1,4 +1,4 @@
-"""The language of each free text of an agent. The broker detects it for all agents; an agent gives none."""
+"""The language of each free text of an agent. The broker detects it for a text with no language of the agent."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -28,9 +28,9 @@ def detector(languages: tuple[str, ...], threshold: float) -> Callable[[str], st
 
 
 class TextLanguages:
-    """The language of each free text of an agent, for all agents: the broker detects it; the agents give none.
+    """The language of each free text of an agent, for all agents: the broker detects it if the agent gives none.
 
-    A free text is the message of a reply, the text of a notice and the text of a retry status.
+    A free text is the message of a reply, the text of a notice and the text of a status.
     Each session has a current language: at first ``default``. A text of fewer than ``min_words`` words, or
     a text below the threshold of ``detect``, gets the current language. A reply and a background result change
     the current language; the other texts do not. The reply to a slash command has the language en and does not
@@ -70,7 +70,7 @@ class TextLanguages:
         return result
 
     def text_language(self, agent: str, session_id: str | None, text: str, *, sticky: bool = False) -> str:
-        """The language of a notice or a retry status. ``sticky``: the language becomes the current language."""
+        """The language of a notice or a status. ``sticky``: the language becomes the current language."""
         if session_id is None:
             return self._of(text, self.default)
         key = (agent, session_id)
