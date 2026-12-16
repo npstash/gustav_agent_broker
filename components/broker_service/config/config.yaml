@@ -26,7 +26,6 @@ log:
 
 streams:
   heartbeat_interval_s: 15   # HEARTBEAT_INTERVAL
-  heartbeat_timeout_s: 45    # HEARTBEAT_TIMEOUT
   queue_limit: 100           # STREAM_QUEUE_LIMIT: waiting events of a client stream
 
 # The container control through the host operation service hostops (project gustaw_hostops).

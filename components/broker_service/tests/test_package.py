@@ -16,7 +16,6 @@ def test_default_configuration_follows_the_design() -> None:
     assert conf.get_str("server.host") == "0.0.0.0"
     assert conf.get_int("server.port") == 38443
     assert conf.get_int("streams.heartbeat_interval_s") == 15
-    assert conf.get_int("streams.heartbeat_timeout_s") == 45
     assert conf.get_int("streams.queue_limit") == 100
     assert conf.section("docker") == {"hostops": "/run/gustaw/hostops.sock"}
     assert conf.get_list("language.languages") == ["en", "pl"]

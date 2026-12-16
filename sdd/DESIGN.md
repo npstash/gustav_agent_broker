@@ -29,6 +29,7 @@ System boundary: the broker service, its client library and the agent API contra
 flowchart TD
     C1[Voice client<br/><i>client</i>] -->|commands, events, HTTPS| B[Agent Broker<br/><i>this system</i>]
     C2[RAG client<br/><i>client, future</i>] -->|commands, events, HTTPS| B
+    C3[Security scanner<br/><i>client</i>] -->|commands, events, HTTPS| B
     B -->|agent API, HTTP on 127.0.0.1| A1[Claude server<br/><i>agent</i>]
     B -->|OpenCode API, HTTP on 127.0.0.1| A2[OpenCode<br/><i>agent</i>]
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project gustaw_hostops</i>]
@@ -78,7 +79,7 @@ flowchart TD
         API --> E[event proxy]
         R --> P1[provider: agent_api]
         R --> P2[provider: opencode]
-        R --> CC[container control]
+        API --> CC[container control]
         E --> P1
         E --> P2
         E --> CC
@@ -115,8 +116,8 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 
 | Operation | Description |
 | --- | --- |
-| `GET /agents` | `AgentList`. For each agent: name, provider, container state, agent state, version. The broker asks Docker and the agent at each call. It does not answer from a cache. A disabled agent is not in the list, and each call for it gives `404`; the broker does not touch its container. An enabled agent with a provider that is not implemented is skipped, with a WARNING in the log. An agent that the broker cannot reach has the version `""`. |
-| `POST /agents/{agent}/start` | Starts the container of the agent. `AgentResult`. |
+| `GET /agents` | `AgentList`. For each agent: name, provider, container state, agent state, version. The broker asks hostops and the agent at each call. It does not answer from a cache. A disabled agent is not in the list, and each call for it gives `404`; the broker does not touch its container. An agent that the broker cannot reach has the version `""`. |
+| `POST /agents/{agent}/start` | Starts the container of the agent. The broker closes each session stream of the agent. `AgentResult`. |
 | `POST /agents/{agent}/stop` | Stops the container. The broker closes each session stream of the agent. `AgentResult`. |
 | `POST /agents/{agent}/restart` | Restarts the container. The broker closes each session stream of the agent. `AgentResult`. |
 | `GET /agents/{agent}/config` | `ConfigValues`: all configuration values of the agent. Each agent has the keys `logging.levels.<component>` with the values `ERROR`, `WARNING`, `INFO` or `DEBUG`. The level of a component selects its `log` events on the broker stream. The other keys belong to the agent. |
@@ -136,7 +137,7 @@ HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each
 | `GET /agents/{agent}/sessions/{id}/events` | Session stream (SSE). See "Streams". |
 | `POST /agents/{agent}/sessions/{id}/commands` | Body `CommandRequest`. Starts a command. A text that starts with `/` is a slash command of the agent. The agent replies to a slash command that it does not know with a text that says so. Answer `202` `CommandAccepted`: `accepted`, or `duplicate` for the ID of the last command of the session (runs nothing). `409` `busy` in the state `working`. In the state `stopped`, the agent tries the session again before it runs the command ("Failures"). |
 | `POST /agents/{agent}/sessions/{id}/interrupt` | Stops the command that runs. The session stream gets `notice` `command_dropped` for it, then `state` `idle`. With no command that runs: no action and no start of resources. Answer `SessionResult` with the current state. |
-| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), or `503` `agent_unavailable`. `503` `agent_unavailable` comes when the broker cannot reach the agent, hostops or the Docker engine, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
+| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), or `503` `agent_unavailable`. `503` `agent_unavailable` comes when the broker cannot reach the agent or hostops, when hostops gives an error, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
 
 **Sessions and chats.** A session is the work of one client and one user with one agent. A chat is a stored chat of one user in one workspace.
 
@@ -234,7 +235,7 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 **Text language.** The broker gives the language of each free text of an agent, for each agent. One mechanism applies to all agents. The free texts are the `message` of a `reply`, the `text` of a `notice` of each kind, and the `text` of a `status` of each kind. An `activity` text can hold words of the agent. A `log` has no language.
 
 - An agent can give the `language` of a `status` or a `notice`. It gives it only for a text that its own code writes, e.g. the fixed text of a tool action. The broker keeps this language and does not detect. The rules below apply to a text with no language from the agent.
-- A text that the broker writes itself, e.g. the notice for the end of the upstream stream, has the language `en`. The provider opencode gives `en` for its own status texts.
+- A text that the broker writes itself into a session stream, e.g. the notice for the end of the upstream stream, has the language `en`. The provider opencode gives `en` for its own status texts.
 - Each session has a current language. At first it is the first language of LANGUAGES (`en`).
 - The broker detects the language of a text with LANGUAGES and LANGUAGE_THRESHOLD (0.70). A text of fewer than LANGUAGE_MIN_WORDS (4) words, or a text below the threshold, gets the current language. Else it gets the detected language.
 - The language of a reply and of a background result becomes the current language. The language of the other texts does not change it.
@@ -293,7 +294,7 @@ Rules for an agent:
 
 | Part | Interface |
 | --- | --- |
-| Broker client | Made with the broker URL, the login and a client ID. Lists the agents. Starts, stops and restarts an agent. Reads and sets the configuration of an agent. Gives the events of the broker stream. Lists the models and the efforts of an agent. Lists the sessions of its client ID, optionally of one user. Lists the chats of a user. Creates a session (user, first chat, optional tool policy, optional instructions) and returns a session client. Changes the settings of a session. Changes the current chat of a session. Returns a session client for a known session ID. Deletes a session. Deletes a chat. |
+| Broker client | Made with the broker URL, the login and a client ID. Lists the agents. Starts, stops and restarts an agent. Reads and sets the configuration of an agent. Gives the events of the broker stream. Lists the models and the efforts of an agent. Lists the sessions of its client ID, optionally of one user. Lists the chats of a user. Creates a session (user, first chat, optional tool policy, optional instructions) and returns a session client. Reads a session. Changes the settings of a session. Changes the current chat of a session. Returns a session client for a known session ID. Deletes a session. Deletes a chat. |
 | Session client | Sends a command. Sends an interrupt. Changes the model or the effort of its current chat, or its instructions. Changes its current chat. Gives the events of the session stream. Closes. |
 
 - A program makes a broker client with the broker URL, the username, the password, its client ID and `cert_file`. `cert_file` is required: the certificate of the broker on its host. One process can hold several broker clients.
@@ -335,7 +336,7 @@ Each `run.sh` keeps its venv in `.local_assets/venv` of its component.
 | provider | Each operation of section 6.1.1 for one kind of agent: `agent_api` passes it to the agent API (section 6.1.2), `opencode` translates it (section 6.2.1) | router, event proxy |
 | container control | Start, stop, restart and inspect a container, and its lifecycle events, through hostops (section 6.2.2) | api, event proxy |
 | event proxy | The upstream streams, the client streams, the broker stream | api |
-| language | The language of each reply: the detection and the current language of each session | event proxy |
+| language | The language of each free text of an agent: the detection and the current language of each session | event proxy |
 
 #### 6.2.1 Provider `opencode`
 
@@ -343,6 +344,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 
 | Broker operation | OpenCode |
 | --- | --- |
+| List the agents | `GET /api/session`, as for the list of the sessions: the agent is `ok` if OpenCode answers. The version is always `""`. |
 | List the models | `GET /api/model`: each model as `providerID/id`, e.g. `cloudflare/@cf/openai/gpt-oss-20b`, with its name. DEFAULT_MODEL: `GET /api/model/default`. OpenCode starts the services of a location at the first request after a start or an idle time of about 1 h. It loads the providers in the background, so the list can be partial or empty until the load ends. An empty list gets a new `GET /api/model` each MODEL_POLL (0.5 s) for up to MODEL_LIST_WAIT (10 s), then `503` `agent_unavailable`. A requested model that is not in the list gets a new `GET /api/model` each MODEL_POLL for up to MODEL_WAIT (30 s), then `400` `invalid_setting`. |
 | List the efforts | No call. The list is `["auto"]`, and DEFAULT_EFFORT is `auto`. Another effort gives `400` `invalid_setting`. |
 | Create a session | The provider makes the session ID: `bs_` and 32 hex digits. A new chat: `POST /api/session` with `location.directory` (OPENCODE_WORKSPACE_ROOT (`/home/opencode/workspace`), the user and the workspace), `model` (`{id, providerID}`), `permissions` (the rules of the tool policy, "Tools") and `metadata.session` (the session data, "Session data"). The chat uses the default agent of OpenCode. A model that is not in the list gives `400` `invalid_setting`. An existing chat: the chat gets the tool policy ("Tools"), then `PATCH /api/session/{chat}` writes `metadata.session`. |
@@ -464,7 +466,7 @@ sequenceDiagram
 sequenceDiagram
     participant C as Client
     participant B as Broker
-    participant D as hostops or Docker
+    participant D as hostops
     C->>B: POST /agents/a/restart
     B->>D: restart the container of a
     B-->>C: session streams of a closed
@@ -516,7 +518,7 @@ sequenceDiagram
 ### 8.1 State
 
 - The broker has no state on disk.
-- In memory: the open client streams, the upstream stream of each one, and one agent stream for each agent. The provider `opencode`: the index session → current chat, and the open session streams of each session (section 6.2.1).
+- In memory: the open client streams, the upstream stream of each one, one agent stream for each agent, and the open command and the current language of each session. The provider `opencode`: the index session → current chat, the open session streams and the last command of each session, the IDs of deleted sessions, and the running command and the time of the last background result of each chat (section 6.2.1).
 
 ### 8.2 Message schemas
 
@@ -536,6 +538,8 @@ Changes against the schema of the earlier API of the Claude server:
 | `AgentList`, `AgentResult`, `AgentStatus` | New. `AgentList`: `name`, `provider`, `container_state`, `agent_state` and `version` of each agent. `AgentResult`: `agent`, `container_state`. `AgentStatus`: `uptime_s`, `version`, `open_sessions`. `AgentStatus` replaces `ServerStatus`. |
 | `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | New required fields `agent` and `session` in the events of a session stream. |
 | `NoticeEvent`, `LogEvent` of the broker stream | New required field `agent`. |
+| `StatusEvent`, `AgentApiStatusEvent` | New: the kind `retry` with `attempt` and `retry_at`, and the field `language`: required in `StatusEvent`, optional in `AgentApiStatusEvent`. |
+| `NoticeEvent`, `AgentApiNoticeEvent` | New: the kind `background_result`, and the field `language`: required in `NoticeEvent`, optional in `AgentApiNoticeEvent`. |
 | `AgentApiStateEvent`, `AgentApiStatusEvent`, `AgentApiReplyEvent`, `AgentApiNoticeEvent`, `AgentApiLogEvent` | New: the events of the agent API. The field `agent` is optional. |
 | `AgentApiReplyEvent`, `ReplyEvent` | `AgentApiReplyEvent` has no `language`. `ReplyEvent` has its own definition, with `agent` and `language` required. |
 | `ErrorResponse` | New error values: `workspace_not_found`, `agent_unavailable`. |
@@ -548,7 +552,7 @@ Changes against the schema of the earlier API of the Claude server:
 - `created_at` and `last_modified` are ISO 8601 date-time strings in UTC (`format: date-time`).
 - `container_state` is a Docker state: `running`, `exited`, `restarting`, `paused`, `created` or `dead`. It is `missing` when no container exists. The Docker state `removing` is `exited`.
 - `agent_state` is `ok` or `unreachable`.
-- The events have two definitions. An agent sends the events of the agent API (`AgentApi...Event`). The broker adds `agent` and sends the events of the broker API (`StateEvent` etc.). Each event of the broker API refers to its event of the agent API and requires `agent`.
+- The events have two definitions. An agent sends the events of the agent API (`AgentApi...Event`). The broker adds `agent`, and the `language` of a reply, a status and a notice, and sends the events of the broker API (`StateEvent` etc.). Each event of the broker API except `ReplyEvent` refers to its event of the agent API. Each one requires `agent`.
 
 ### 8.3 Configuration
 
@@ -560,24 +564,24 @@ Changes against the schema of the earlier API of the Claude server:
 | `server.port` | BROKER_PORT |
 | `log.level` | LOG_LEVEL |
 | `agents.<name>.enabled` | `true` or `false`. The broker serves only an enabled agent. |
-| `agents.<name>.provider` | `agent_api` or `opencode` |
+| `agents.<name>.provider` | `agent_api` or `opencode`. Another value stops the start. |
 | `agents.<name>.url` | The local URL of the agent |
 | `agents.<name>.container` | The name of the container of the agent |
 | `agents.<name>.workspace_root` | The provider `opencode`: OPENCODE_WORKSPACE_ROOT, the folder of the user roots |
-| `streams.heartbeat_interval_s`, `streams.heartbeat_timeout_s` | HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT |
+| `streams.heartbeat_interval_s` | HEARTBEAT_INTERVAL |
 | `streams.queue_limit` | STREAM_QUEUE_LIMIT of the broker |
 | `docker.hostops` | HOSTOPS_SOCKET |
 | `language.languages`, `language.threshold`, `language.min_words` | LANGUAGES, LANGUAGE_THRESHOLD, LANGUAGE_MIN_WORDS |
 | `cert.file` | The certificate file |
 | `credentials.vault`, `credentials.socket`, `credentials.secrets` | VAULT, CREDENTIAL_SOCKET, and the system, the key and the environment variable of each secret. The local file gives the vault and the system of each secret |
 
-The client library reads no key of this file. RECONNECT_INTERVAL (5 s), AGENT_CONTROL_TIMEOUT (60 s) and its own STREAM_QUEUE_LIMIT (100) are values of the client library (section 12).
+The client library reads no key of this file. HEARTBEAT_TIMEOUT (45 s), RECONNECT_INTERVAL (5 s), AGENT_CONTROL_TIMEOUT (60 s) and its own STREAM_QUEUE_LIMIT (100) are values of the client library (section 12).
 
-`config/certtool.yaml` of the component broker_service holds the defaults of `cert.file`, `cert.names` (CERT_NAMES) and `cert.validity_years` (CERT_VALIDITY). certtool reads it. The file of `run.sh cert --config FILE` replaces the values of a host. Keep it in the deployment project of the host.
+`config/certtool.yaml` of the component broker_service holds the defaults of `cert.file`, `cert.names` (CERT_NAMES), `cert.validity_years` (CERT_VALIDITY), and the vault and the key of the TLS key for the printed `auth` command. certtool reads it. The file of `run.sh cert --config FILE` replaces the values of a host. Keep it in the deployment project of the host.
 
 The file holds all settings of the two supported agents, `claude` and `opencode`. A local file (`local.yaml` of `${XDG_CONFIG_HOME:-$HOME/.config}/gustaw_agent_broker/`) can change each value of these agents, also `enabled`. It cannot add another agent. A local file cannot add a key. A local value replaces the default value of the same key. The service reads the local file at the start.
 
-The service parses the `credentials` section into typed values at the start. The vault and the system of each secret are empty in the project: the local file of the host gives them. A local file of certtool can add a field to a value with a validator: the file of `run.sh cert --config FILE` gives the system of the TLS key.
+The service parses the `credentials` section into typed values at the start. The vault and the system of each secret are empty in `config/config.yaml`: the local file of the host gives them. A local file of certtool can add a field to a value with a validator: the file of `run.sh cert --config FILE` gives the system of the TLS key.
 
 
 Default agents:
@@ -601,7 +605,7 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 | API login | `username` and `password` | `GUSTAW_AGENT_BROKER_API_USERNAME`, `GUSTAW_AGENT_BROKER_API_PASSWORD` | Broker service |
 | OpenCode password | `password` | `GUSTAW_AGENT_BROKER_OPENCODE_PASSWORD` | Provider `opencode` |
 
-- The project names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
+- `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustaw_agent_broker.env` of the configuration folder, mode 600. An env file holds one line for each value: the TLS key comes from a file of the configuration folder, mode 600, through `GUSTAW_AGENT_BROKER_TLS_PRIVATE_KEY_FILE`.
 - A host with the credential daemon mounts `/run/gustaw` read-only with `compose.override.yaml`. Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
 - `certtool` writes the TLS key to `key.pem`. The user puts it into this vault with the printed `auth` command, then deletes the file.
@@ -634,11 +638,11 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 | --- | --- | --- |
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
-| cryptography | Client library, extra `testing` | The key pair of the verified fake of the broker API |
+| cryptography | Broker service (certtool); client library, extra `testing` | The key pair of the broker; the key pair of the verified fake of the broker API |
 | hostops (gustaw_hostops), client wheel `gustaw-hostops-client` 0.0.1 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-auth (wheel 0.0.5) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-auth-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
-| lingua-language-detector | Broker service | Language of the replies of each agent |
+| lingua-language-detector | Broker service | Language of the free texts of each agent |
 
 ## 10. Architecture decisions
 
@@ -651,15 +655,13 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 - Not verified: the answers of `POST /api/shell` and `GET /api/shell/{id}` of OpenCode 2.4.2 have the ID in `data.id` and the end in `data.status`, `data.state` or `data.exitCode`. If not, the provider waits FOLDER_WAIT (5 s) or until the folder exists ([#5](https://github.com/npstash/gustaw_agent_broker/issues/5)).
 - **MISSING:** the configuration values of OpenCode that `GET` and `PUT /agents/opencode/config` give ([#4](https://github.com/npstash/gustaw_agent_broker/issues/4)).
 - Not verified: OpenCode runs a prompt with a repeated ID only one time ([#7](https://github.com/npstash/gustaw_agent_broker/issues/7)).
-- Not verified: the working directory of the OpenCode container on the target host is its workspace folder ([#8](https://github.com/npstash/gustaw_agent_broker/issues/8)).
-- The session log route of OpenCode is marked experimental.
 - Not verified: OpenCode 2.4.2 changes the permission rules of an existing session with `PATCH /api/session/{id}` and `permissions`, and `GET /api/session/{id}` gives them. The fake OpenCode of the tests assumes it. No OpenCode server was available for this change. If OpenCode does not apply the rules, the provider refuses each existing chat that does not have the rules of the session with `400` `unsupported_tools` (section 6.2.1). A new chat is not affected.
 - Not verified: OpenCode 2.4.2 starts a new chat for a prompt `/clear`. The provider `opencode` does not see such a change and gives no event `chat` for it.
 - Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
 - Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16)).
 - No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16)).
 - The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
-- Not verified: the broker with a real agent behind it. The build, the start, the login, the certificate and the event stream are verified in the target environment ([#9](https://github.com/npstash/gustaw_agent_broker/issues/9)).
+- Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the certificate, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustaw_agent_broker/issues/9)).
 
 ## 12. Default values
 
@@ -673,8 +675,8 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | DOCKER_INSPECT_TIMEOUT | 10 | s | — | Wait for the connection to hostops and for the inspect of a container |
 | DOCKER_CONTROL_TIMEOUT | 55 | s | — | Wait for start, stop and restart of a container |
 | REQUEST_TIMEOUT | 15 | s | — | Wait of the client library for an answer of the broker, except start, stop and restart |
-| HEARTBEAT_TIMEOUT | 45 | s | `streams.heartbeat_timeout_s` | Time with no data after which a client connects again |
-| REPLY_REPLAY | 600 | s | agent configuration | Maximum age of a reply that a new stream gets again |
+| HEARTBEAT_TIMEOUT | 45 | s | — (value of the client library) | Time with no data after which a client connects again |
+| REPLY_REPLAY | 600 | s | agent configuration; — for the provider `opencode` | Maximum age of a reply or a background result that a new stream gets again |
 | RECONNECT_INTERVAL | 5 | s | — (value of the client library) | Wait of the session client and the broker client between two tries to connect |
 | STREAM_QUEUE_LIMIT | 100 | events | `streams.queue_limit` (broker); value of the client library | Waiting events of a stream at which the side that notices it drops the connection |
 | AGENT_CONTROL_TIMEOUT | 60 | s | — (value of the client library) | Wait of the client library for the answer to start, stop and restart of an agent |
@@ -689,10 +691,10 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | MODEL_POLL | 0.5 | s | — | The provider `opencode`: interval of the requests of the model list during a wait |
 | INTERRUPT_WAIT | 10 | s | — | The provider `opencode`: maximum wait for the end of the turn at the deletion of a working session |
 | INTERRUPT_POLL | 0.1 | s | — | The provider `opencode`: interval of the checks of the state during INTERRUPT_WAIT |
-| LANGUAGES | `en`, `pl` | — | `language.languages` | Languages of the detection of the replies; the first is the language of a new session |
-| LANGUAGE_THRESHOLD | 0.70 | — | `language.threshold` | Minimum confidence to change the language |
-| LANGUAGE_MIN_WORDS | 4 | words | `language.min_words` | A shorter reply keeps the current language of the session |
-| CERT_NAMES | `localhost`, `127.0.0.1`, and the names and addresses of the target host | — | `cert.names` (certtool) | Names in the certificate |
+| LANGUAGES | `en`, `pl` | — | `language.languages` | Languages of the detection of the free texts; the first is the language of a new session |
+| LANGUAGE_THRESHOLD | 0.70 | — | `language.threshold` | Minimum confidence to use the detected language |
+| LANGUAGE_MIN_WORDS | 4 | words | `language.min_words` | A shorter text gets the current language of the session |
+| CERT_NAMES | `localhost`, `127.0.0.1` | — | `cert.names` (certtool) | Names in the certificate. The file of `--config` gives the names and addresses of the target host |
 | CERT_VALIDITY | 10 | years | `cert.validity_years` (certtool) | Validity of the certificate |
 | DEFAULT_MODEL | each agent defines it | — | — | Model in `ModelList`: the starting value of a client |
 | OPENCODE_WORKSPACE_ROOT | `/home/opencode/workspace` | — | `agents.<name>.workspace_root` | The folder of the user roots in the container of OpenCode |
