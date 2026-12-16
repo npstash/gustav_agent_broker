@@ -109,7 +109,6 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "agents": _agents,
     "log.level": cfg.log_level,
     "streams.heartbeat_interval_s": cfg.number_range(0.001),
-    "streams.heartbeat_timeout_s": cfg.number_range(0.001),
     "streams.queue_limit": cfg.number_range(1),
     "docker.hostops": _hostops_socket,
     "language.threshold": cfg.number_range(0.0, 1.0),
