@@ -10,11 +10,11 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 import pytest
 from fake_opencode import PASSWORD, FakeOpencode
 
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
-from gustaw_agent_broker_service.errors import AgentError, AgentUnavailableError
-from gustaw_agent_broker_service.opencode import (OpencodeProvider, command_id, last_turn, message_id, mkdir_command,
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_service.errors import AgentError, AgentUnavailableError
+from gustav_agent_broker_service.opencode import (OpencodeProvider, command_id, last_turn, message_id, mkdir_command,
                                                   permission_rules, shell_ended)
-from gustaw_agent_broker_service.provider import Event, UpstreamStream
+from gustav_agent_broker_service.provider import Event, UpstreamStream
 
 type Test = Callable[[FakeOpencode, OpencodeProvider], Coroutine[object, object, None]]
 

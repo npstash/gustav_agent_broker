@@ -14,8 +14,8 @@ from dataclasses import dataclass
 import aiohttp
 from aiohttp import web
 
-from gustaw_agent_broker_client import messages, sse
-from gustaw_agent_broker_client.jsontypes import JsonObject
+from gustav_agent_broker_client import messages, sse
+from gustav_agent_broker_client.jsontypes import JsonObject
 
 from . import logs
 from .provider import Event

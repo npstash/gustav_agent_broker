@@ -1,17 +1,17 @@
 # Docker Compose of the Agent Broker. Portable: this file holds no host value.
-# prepare.sh copies this file into the deploy folder ${HOME}/containers/gustaw_agent_broker/ and writes .env beside it.
-# The release gustaw_agent_broker-vX.Y.Z replaces <version> with its version. The process runs as HOST_UID:HOST_GID
+# prepare.sh copies this file into the deploy folder ${HOME}/containers/gustav_agent_broker/ and writes .env beside it.
+# The release gustav_agent_broker-vX.Y.Z replaces <version> with its version. The process runs as HOST_UID:HOST_GID
 # of .env: the service user of the host (SERVICE_USER of config/service.env beside the override file), else the user
 # of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
-# A host mounts /run/gustaw read-only with compose.override.yaml: the sockets of the host operation service hostops
+# A host mounts /run/gustav read-only with compose.override.yaml: the sockets of the host operation service hostops
 # and of the credential daemon. The container has no Docker socket.
-name: gustaw_agent_broker
+name: gustav_agent_broker
 
 services:
   broker:
-    container_name: gustaw_agent_broker
-    image: ghcr.io/npstash/gustaw_agent_broker:<version>
+    container_name: gustav_agent_broker
+    image: ghcr.io/npstash/gustav_agent_broker:<version>
     network_mode: host
     restart: unless-stopped
     init: true
@@ -22,19 +22,19 @@ services:
       - no-new-privileges:true
     # The secrets that the credential daemon does not give. Not necessary with the credential daemon.
     env_file:
-      - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_agent_broker/gustaw_agent_broker.env
+      - path: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_agent_broker/gustav_agent_broker.env
         required: false
     environment:
-      HOME: /home/gustaw_agent_broker
+      HOME: /home/gustav_agent_broker
     # HOME also holds the scratch folder of the TLS key.
     tmpfs:
-      - /home/gustaw_agent_broker:uid=${HOST_UID},gid=${HOST_GID},mode=0700
+      - /home/gustav_agent_broker:uid=${HOST_UID},gid=${HOST_GID},mode=0700
       - /tmp:uid=${HOST_UID},gid=${HOST_GID},mode=0700
     volumes:
       # The configuration: the optional local.yaml, and server.crt.
       - type: bind
-        source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustaw_agent_broker
-        target: /home/gustaw_agent_broker/.config/gustaw_agent_broker
+        source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_agent_broker
+        target: /home/gustav_agent_broker/.config/gustav_agent_broker
         read_only: true
         bind:
           create_host_path: false

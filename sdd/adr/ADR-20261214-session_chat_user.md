@@ -33,6 +33,6 @@ The broker API separates the session and the chat, and adds users.
 
 - The broker API and the agent API change in a way that is not compatible. The broker service 0.1.0 and the client library 0.1.0 replace the earlier versions.
 - All clients and agents must change together: the Claude server, the voice code and the security scanner. The contract suites, the verified fake of the broker API and `messages.schema.json` of the client library are their contract.
-- Nothing separates the users on the agent side. The users of one agent share its container and its files until each user has an own agent container ([#16](https://github.com/npstash/gustaw_agent_broker/issues/16)).
+- Nothing separates the users on the agent side. The users of one agent share its container and its files until each user has an own agent container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
 - Provider `opencode`: an existing chat gets the tool policy of the session only if OpenCode changes the permission rules of the chat. Else the provider refuses the chat. This is not verified with OpenCode 2.4.2.

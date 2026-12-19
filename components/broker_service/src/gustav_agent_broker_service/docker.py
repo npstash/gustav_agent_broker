@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from gustaw_agent_broker_client.models import ContainerState
+from gustav_agent_broker_client.models import ContainerState
 
 from .errors import DockerUnavailableError
 

@@ -13,7 +13,7 @@ agents:
     enabled: true
     provider: agent_api
     url: http://127.0.0.1:38444
-    container: gustaw_claude_server
+    container: gustav_claude_server
   opencode:
     enabled: false           # a host enables it in local.yaml
     provider: opencode
@@ -28,9 +28,9 @@ streams:
   heartbeat_interval_s: 15   # HEARTBEAT_INTERVAL
   queue_limit: 100           # STREAM_QUEUE_LIMIT: waiting events of a client stream
 
-# The container control through the host operation service hostops (project gustaw_hostops).
+# The container control through the host operation service hostops (project gustav_hostops).
 docker:
-  hostops: /run/gustaw/hostops.sock   # HOSTOPS_SOCKET: the socket of hostops
+  hostops: /run/gustav/hostops.sock   # HOSTOPS_SOCKET: the socket of hostops
 
 language:
   languages: [en, pl]        # LANGUAGES
@@ -48,9 +48,9 @@ cert:
 # an env file cannot hold a value of more than one line. local.yaml gives the vault and the system of each secret.
 credentials:
   vault: ""                          # the name of the vault; local.yaml gives it
-  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustaw/maya-auth-vaultkeeper-daemon.sock
+  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-auth-vaultkeeper-daemon.sock
   secrets:
-    tls_private_key: {system: "", key: private_key, env: GUSTAW_AGENT_BROKER_TLS_PRIVATE_KEY}
-    api_username: {system: "", key: username, env: GUSTAW_AGENT_BROKER_API_USERNAME}
-    api_password: {system: "", key: password, env: GUSTAW_AGENT_BROKER_API_PASSWORD}
-    opencode_password: {system: "", key: password, env: GUSTAW_AGENT_BROKER_OPENCODE_PASSWORD}
+    tls_private_key: {system: "", key: private_key, env: GUSTAV_AGENT_BROKER_TLS_PRIVATE_KEY}
+    api_username: {system: "", key: username, env: GUSTAV_AGENT_BROKER_API_USERNAME}
+    api_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_API_PASSWORD}
+    opencode_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD}

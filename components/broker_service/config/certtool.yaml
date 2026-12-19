@@ -8,6 +8,6 @@ cert:
   validity_years: 10                  # CERT_VALIDITY
 # The file of --config gives the system of the private key in the vault, e.g. tls_private_key: {system: "<system>"}.
 credentials:
-  vault: vault-gustaw_agent_broker          # the name of the vault in the printed auth command
+  vault: vault-gustav_agent_broker          # the name of the vault in the printed auth command
   secrets:
     tls_private_key: {key: private_key}

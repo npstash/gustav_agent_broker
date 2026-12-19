@@ -8,8 +8,8 @@ from importlib import resources
 import pytest
 from jsonschema import Draft202012Validator
 
-from gustaw_agent_broker_client import messages, models
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_client import messages, models
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 CID = str(uuid.uuid4())
 CHAT: JsonObject = {
@@ -298,7 +298,7 @@ def test_unknown_message_name() -> None:
 
 
 def test_schema_is_package_data() -> None:
-    resource = resources.files("gustaw_agent_broker_client").joinpath("messages.schema.json")
+    resource = resources.files("gustav_agent_broker_client").joinpath("messages.schema.json")
     assert resource.is_file()
 
 

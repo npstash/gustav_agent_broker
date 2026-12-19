@@ -10,8 +10,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from gustaw_agent_broker_service import certtool
-from gustaw_agent_broker_service import config as cfg
+from gustav_agent_broker_service import certtool
+from gustav_agent_broker_service import config as cfg
 
 NAMES = ["broker", "localhost", "127.0.0.1", "192.0.2.10", "broker.example.net"]
 CONFIG_TEXT = """\
@@ -79,7 +79,7 @@ def test_default_configuration_follows_the_design() -> None:
     conf = cfg.ConfigFile(certtool.CONFIG_FILE, certtool.VALIDATORS)
     assert conf.get_list("cert.names") == ["localhost", "127.0.0.1"]
     assert conf.get_int("cert.validity_years") == 10
-    assert conf.get_str("credentials.vault") == "vault-gustaw_agent_broker"
+    assert conf.get_str("credentials.vault") == "vault-gustav_agent_broker"
     assert conf.get_str_map("credentials.secrets.tls_private_key") == {"key": "private_key"}   # no system
     assert cfg.resolve_path(certtool.PROJECT, conf.get_str("cert.file")) == certtool.PROJECT / "tls" / "server.crt"
 
@@ -148,7 +148,7 @@ def test_host_configuration_replaces_the_names_and_places_the_certificate(
     assert (host / "key.pem").is_file()
     # The system of the host, the vault and the key of the project.
     assert auth_command(capsys.readouterr().out) == [
-        "auth", "--vault", "vault-gustaw_agent_broker", "set-system", "Example TLS 02",
+        "auth", "--vault", "vault-gustav_agent_broker", "set-system", "Example TLS 02",
         "--secret-file", f"private_key={host / 'key.pem'}"]
 
 

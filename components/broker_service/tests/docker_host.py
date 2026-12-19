@@ -1,6 +1,6 @@
 """The Docker side of the fake host of the hostops client: container states, lifecycle events and control.
 
-The verified fake of gustaw_hostops_client gives the protocol: the methods, the parameter checks, the errors and the
+The verified fake of gustav_hostops_client gives the protocol: the methods, the parameter checks, the errors and the
 record of each call. This FakeHost adds what Docker does on the host:
 
 - ``states`` maps a container name to its Docker state. Each call makes ``containers`` from it.
@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from gustaw_hostops_client import DockerObject, TransportError
-from gustaw_hostops_client.fake import FakeHost
+from gustav_hostops_client import DockerObject, TransportError
+from gustav_hostops_client.fake import FakeHost
 
 
 def docker_event(name: str, action: str, exit_code: str | None = None) -> DockerObject:
@@ -27,7 +27,7 @@ def docker_event(name: str, action: str, exit_code: str | None = None) -> Docker
 
 
 def _states() -> dict[str, str]:
-    return {"gustaw_claude_server": "running", "opencode": "running", "gustaw_claude_server_old": "exited"}
+    return {"gustav_claude_server": "running", "opencode": "running", "gustav_claude_server_old": "exited"}
 
 
 @dataclass

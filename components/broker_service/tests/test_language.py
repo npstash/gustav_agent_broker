@@ -1,7 +1,7 @@
 """The language of the replies: one mechanism in the broker for all agents."""
 from __future__ import annotations
 
-from gustaw_agent_broker_service.language import TextLanguages, detector
+from gustav_agent_broker_service.language import TextLanguages, detector
 
 POLISH = "Zmieniłem konfigurację i testy przechodzą bez błędów."
 ENGLISH = "I changed the configuration and the tests pass."

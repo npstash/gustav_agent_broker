@@ -9,17 +9,17 @@ from unittest.mock import create_autospec
 import pytest
 from docker_host import DockerHost, docker_event
 from fake_agent import FakeAgent
-from gustaw_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
+from gustav_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
 from maya_auth import CredentialStore
 from rig import CONTAINER, engine, make_tls, pending_tasks, settings_for, until
 
-import gustaw_agent_broker_client as abc_
-from gustaw_agent_broker_client.models import ContainerState
-from gustaw_agent_broker_service.app import Broker
-from gustaw_agent_broker_service.docker import ContainerEvent
-from gustaw_agent_broker_service.errors import ContainerMissingError, DockerUnavailableError
-from gustaw_agent_broker_service.hostops import HostopsEngine, HostopsError
-from gustaw_agent_broker_service.tls import server_context
+import gustav_agent_broker_client as abc_
+from gustav_agent_broker_client.models import ContainerState
+from gustav_agent_broker_service.app import Broker
+from gustav_agent_broker_service.docker import ContainerEvent
+from gustav_agent_broker_service.errors import ContainerMissingError, DockerUnavailableError
+from gustav_agent_broker_service.hostops import HostopsEngine, HostopsError
+from gustav_agent_broker_service.tls import server_context
 
 NOT_GRANTED = -32001
 FAILED = -32002
@@ -36,9 +36,9 @@ def run(test: Test) -> None:
 
 def test_inspect_lists_the_containers_and_takes_the_exact_name() -> None:
     async def test(host: DockerHost, docker: HostopsEngine) -> None:
-        host.states["gustaw_claude_server"] = "paused"
-        assert (await docker.inspect("gustaw_claude_server")).state is ContainerState.PAUSED
-        assert (await docker.inspect("gustaw_claude_server_old")).state is ContainerState.EXITED
+        host.states["gustav_claude_server"] = "paused"
+        assert (await docker.inspect("gustav_claude_server")).state is ContainerState.PAUSED
+        assert (await docker.inspect("gustav_claude_server_old")).state is ContainerState.EXITED
         assert (await docker.inspect("claude_code")).state is ContainerState.MISSING     # a prefix is not a name
         host.states["opencode"] = "removing"
         assert (await docker.inspect("opencode")).state is ContainerState.EXITED
@@ -52,11 +52,11 @@ def test_start_stop_and_restart_send_containers_control() -> None:
         await docker.stop("opencode")
         assert host.states["opencode"] == "exited"
         await docker.start("opencode")
-        await docker.restart("gustaw_claude_server")
+        await docker.restart("gustav_claude_server")
         assert host.calls == [
             ("containers.control", {"container": "opencode", "action": "stop"}),
             ("containers.control", {"container": "opencode", "action": "start"}),
-            ("containers.control", {"container": "gustaw_claude_server", "action": "restart"})]
+            ("containers.control", {"container": "gustav_claude_server", "action": "restart"})]
 
     run(test)
 
@@ -91,7 +91,7 @@ def test_refusals_are_docker_unavailable() -> None:
             await docker.inspect("opencode")
         host.not_granted.add("containers.watch")
         with pytest.raises(DockerUnavailableError, match="-32001"):
-            async for _ in docker.events(["opencode", "gustaw_claude_server"]):
+            async for _ in docker.events(["opencode", "gustav_claude_server"]):
                 pass
 
     run(test)
@@ -155,20 +155,20 @@ def open_streams(names: list[str]) -> tuple[HostopsEngine, dict[str, OpenStream]
 
 def test_events_merge_one_open_watch_stream_for_each_container() -> None:
     async def main() -> None:
-        docker, streams = open_streams(["opencode", "gustaw_claude_server"])
+        docker, streams = open_streams(["opencode", "gustav_claude_server"])
         received: list[ContainerEvent] = []
 
         async def read() -> None:
-            async for event in docker.events(["opencode", "gustaw_claude_server", "opencode"]):
+            async for event in docker.events(["opencode", "gustav_claude_server", "opencode"]):
                 received.append(event)
 
         reader = asyncio.create_task(read())
         streams["opencode"].items.put_nowait(docker_event(name="opencode", action="die", exit_code="137"))
-        streams["gustaw_claude_server"].items.put_nowait(docker_event(name="gustaw_claude_server", action="start"))
-        streams["gustaw_claude_server"].items.put_nowait(docker_event(name="opencode", action="start"))  # other name
+        streams["gustav_claude_server"].items.put_nowait(docker_event(name="gustav_claude_server", action="start"))
+        streams["gustav_claude_server"].items.put_nowait(docker_event(name="opencode", action="start"))  # other name
         await until(lambda: len(received) == 2)
         assert ContainerEvent("opencode", "die", "137") in received
-        assert ContainerEvent("gustaw_claude_server", "start", None) in received
+        assert ContainerEvent("gustav_claude_server", "start", None) in received
         reader.cancel()
         await asyncio.wait([reader])
         assert all(stream.closed for stream in streams.values())
@@ -178,10 +178,10 @@ def test_events_merge_one_open_watch_stream_for_each_container() -> None:
 
 def test_failed_watch_ends_the_events_with_an_error_and_closes_the_other_streams() -> None:
     async def main() -> None:
-        docker, streams = open_streams(["opencode", "gustaw_claude_server"])
+        docker, streams = open_streams(["opencode", "gustav_claude_server"])
         streams["opencode"].items.put_nowait(NotGrantedError("containers.watch", "not granted", NOT_GRANTED))
         with pytest.raises(HostopsError, match="not granted"):
-            async for _ in docker.events(["opencode", "gustaw_claude_server"]):
+            async for _ in docker.events(["opencode", "gustav_claude_server"]):
                 pass
         assert all(stream.closed for stream in streams.values())
         assert not await pending_tasks()

@@ -23,12 +23,12 @@ from docker_host import DockerHost
 from rig import (CONTAINER, BrokerEvents, Rig, engine, make_tls, next_item, pending_tasks, run, settings_for,
                  until)
 
-import gustaw_agent_broker_client as abc_
-from gustaw_agent_broker_client.jsontypes import JsonObject
-from gustaw_agent_broker_service.app import Broker
-from gustaw_agent_broker_service.provider import Event, UpstreamStream
-from gustaw_agent_broker_service.streams import ClientStream
-from gustaw_agent_broker_service.tls import server_context
+import gustav_agent_broker_client as abc_
+from gustav_agent_broker_client.jsontypes import JsonObject
+from gustav_agent_broker_service.app import Broker
+from gustav_agent_broker_service.provider import Event, UpstreamStream
+from gustav_agent_broker_service.streams import ClientStream
+from gustav_agent_broker_service.tls import server_context
 
 
 @pytest.fixture

@@ -4,7 +4,7 @@ The api module makes an error answer from each of these errors.
 """
 from __future__ import annotations
 
-from gustaw_agent_broker_client.jsontypes import JsonObject
+from gustav_agent_broker_client.jsontypes import JsonObject
 
 
 class AgentError(Exception):

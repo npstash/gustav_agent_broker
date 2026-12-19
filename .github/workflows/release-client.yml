@@ -1,12 +1,12 @@
 name: Release client wheel
 
-# A tag gustaw-agent-broker-client-vX.Y.Z builds the wheel gustaw-agent-broker-client and attaches it to a GitHub
+# A tag gustav-agent-broker-client-vX.Y.Z builds the wheel gustav-agent-broker-client and attaches it to a GitHub
 # release with SHA256SUMS. The tests run first on each supported Python. The tag version must equal the version in
 # components/client/pyproject.toml.
 
 on:
   push:
-    tags: ['gustaw-agent-broker-client-v*']
+    tags: ['gustav-agent-broker-client-v*']
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-          if [ "$TAG" != "gustaw-agent-broker-client-v$version" ]; then
+          if [ "$TAG" != "gustav-agent-broker-client-v$version" ]; then
             echo "The tag $TAG does not match the version $version of pyproject.toml." >&2
             exit 1
           fi

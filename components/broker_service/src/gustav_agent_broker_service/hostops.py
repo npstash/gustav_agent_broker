@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterable
 
-from gustaw_agent_broker_client.models import ContainerState
-from gustaw_hostops_client import (AsyncHostOps, ContainerAction, FailedError, HostOpsError, Timeouts,
+from gustav_agent_broker_client.models import ContainerState
+from gustav_hostops_client import (AsyncHostOps, ContainerAction, FailedError, HostOpsError, Timeouts,
                                    async_hostops_client)
 
 from . import logs

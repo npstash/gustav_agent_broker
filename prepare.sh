@@ -13,8 +13,8 @@
 # The script changes no host folder or file that exists. It replaces the files of the deploy folder.
 set -euo pipefail
 
-SERVICE="gustaw_agent_broker"
-APP_FOLDER="gustaw_agent_broker"
+SERVICE="gustav_agent_broker"
+APP_FOLDER="gustav_agent_broker"
 # The daemons of the host that read a grants file of the deploy folder.
 DAEMONS="hostops maya-auth-vaultkeeper-daemon"
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

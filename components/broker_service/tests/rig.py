@@ -16,20 +16,20 @@ from pathlib import Path
 import aiohttp
 from docker_host import DockerHost
 from fake_agent import FakeAgent
-from gustaw_hostops_client.fake import async_fake_hostops
+from gustav_hostops_client.fake import async_fake_hostops
 from maya_auth import CredentialStore, FakeSecret
 from yarl import URL
 
-import gustaw_agent_broker_client as abc_
-from gustaw_agent_broker_service import certtool
-from gustaw_agent_broker_service.app import Broker
-from gustaw_agent_broker_service.hostops import HostopsEngine
-from gustaw_agent_broker_service.settings import AgentSettings, Credentials, SecretName, SecretRef, Settings
-from gustaw_agent_broker_service.tls import server_context
+import gustav_agent_broker_client as abc_
+from gustav_agent_broker_service import certtool
+from gustav_agent_broker_service.app import Broker
+from gustav_agent_broker_service.hostops import HostopsEngine
+from gustav_agent_broker_service.settings import AgentSettings, Credentials, SecretName, SecretRef, Settings
+from gustav_agent_broker_service.tls import server_context
 
 USERNAME = "broker-user"
 PASSWORD = "broker-test-password"
-CONTAINER = "gustaw_claude_server"
+CONTAINER = "gustav_claude_server"
 NO_TIMEOUT = 30.0    # the heartbeat timeout of the clients: a slow machine causes no reconnect
 RECONNECT = 0.1
 TEST_TIMEOUT = 20.0
@@ -39,11 +39,11 @@ TLS_KEY = "tls-key-from-store"
 VAULT = "vault-example"
 CREDENTIALS = Credentials(vault=VAULT, socket="/run/example/maya-auth-vaultkeeper-daemon.sock", secrets={
     SecretName.TLS_PRIVATE_KEY: SecretRef(system="Example TLS 01", key="private_key",
-                                          env="GUSTAW_AGENT_BROKER_TLS_PRIVATE_KEY"),
-    SecretName.API_USERNAME: SecretRef(system="Example API 01", key="username", env="GUSTAW_AGENT_BROKER_API_USERNAME"),
-    SecretName.API_PASSWORD: SecretRef(system="Example API 01", key="password", env="GUSTAW_AGENT_BROKER_API_PASSWORD"),
+                                          env="GUSTAV_AGENT_BROKER_TLS_PRIVATE_KEY"),
+    SecretName.API_USERNAME: SecretRef(system="Example API 01", key="username", env="GUSTAV_AGENT_BROKER_API_USERNAME"),
+    SecretName.API_PASSWORD: SecretRef(system="Example API 01", key="password", env="GUSTAV_AGENT_BROKER_API_PASSWORD"),
     SecretName.OPENCODE_PASSWORD: SecretRef(system="Example OpenCode 01", key="password",
-                                            env="GUSTAW_AGENT_BROKER_OPENCODE_PASSWORD"),
+                                            env="GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD"),
 })
 # The values of the fake credential store for each secret of CREDENTIALS. The rig gives the TLS key directly.
 SECRET_VALUES = {SecretName.TLS_PRIVATE_KEY: TLS_KEY, SecretName.API_USERNAME: USERNAME,

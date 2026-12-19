@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from gustaw_agent_broker_client.testing import (BROKER_CASES, PASSWORD, USERNAME, FakeBroker, make_tls_files,
+from gustav_agent_broker_client.testing import (BROKER_CASES, PASSWORD, USERNAME, FakeBroker, make_tls_files,
                                                 run_broker_contract)
 
 

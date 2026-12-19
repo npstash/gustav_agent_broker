@@ -13,9 +13,9 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
-from gustaw_agent_broker_client import messages, models, sse
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
-from gustaw_agent_broker_client.messages import MessageError
+from gustav_agent_broker_client import messages, models, sse
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_client.messages import MessageError
 
 from . import logs
 from .errors import AgentError, AgentUnavailableError

@@ -3,7 +3,7 @@
 -e ../client
 -e .
 maya-auth @ https://github.com/npstash/maya-auth/releases/download/maya-auth-v0.0.5/maya_auth-0.0.5-py3-none-any.whl
-gustaw-hostops-client @ https://github.com/npstash/gustaw_hostops/releases/download/gustaw-hostops-client-v0.0.1/gustaw_hostops_client-0.0.1-py3-none-any.whl
+gustav-hostops-client @ https://github.com/npstash/gustav_hostops/releases/download/gustav-hostops-client-v0.0.2/gustav_hostops_client-0.0.2-py3-none-any.whl
 cryptography==50.0.2
 keyring==25.7.0
 argcomplete==3.8.0

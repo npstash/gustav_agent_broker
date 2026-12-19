@@ -12,9 +12,9 @@ from collections.abc import Awaitable, Callable
 
 from aiohttp import web
 
-from gustaw_agent_broker_client import messages
-from gustaw_agent_broker_client.jsontypes import JsonObject
-from gustaw_agent_broker_client.messages import MessageError
+from gustav_agent_broker_client import messages
+from gustav_agent_broker_client.jsontypes import JsonObject
+from gustav_agent_broker_client.messages import MessageError
 
 from . import logs
 from .docker import ContainerEvent

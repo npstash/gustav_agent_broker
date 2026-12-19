@@ -11,11 +11,11 @@ from fake_opencode import FakeOpencode
 from maya_auth import CredentialStore
 from rig import OPENCODE_PASSWORD, PASSWORD, USERNAME, Rig, engine, make_tls, run, settings_for
 
-from gustaw_agent_broker_service.app import Broker
-from gustaw_agent_broker_service.settings import AgentSettings
-from gustaw_agent_broker_service.tls import server_context
+from gustav_agent_broker_service.app import Broker
+from gustav_agent_broker_service.settings import AgentSettings
+from gustav_agent_broker_service.tls import server_context
 
-from gustaw_agent_broker_client.testing import BROKER_CASES, run_broker_contract
+from gustav_agent_broker_client.testing import BROKER_CASES, run_broker_contract
 
 
 def test_broker_passes_the_contract(tmp_path: Path, store: CredentialStore) -> None:

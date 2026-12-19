@@ -11,9 +11,9 @@ import pytest
 from maya_auth import CredentialStore, SecretNotFoundError
 from rig import CREDENTIALS, SECRET_VALUES
 
-from gustaw_agent_broker_service import app, settings
-from gustaw_agent_broker_service import config as cfg
-from gustaw_agent_broker_service.settings import SecretName
+from gustav_agent_broker_service import app, settings
+from gustav_agent_broker_service import config as cfg
+from gustav_agent_broker_service.settings import SecretName
 
 LOCAL = f"""\
 credentials:

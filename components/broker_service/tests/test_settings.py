@@ -6,18 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from gustaw_agent_broker_service import config as cfg
-from gustaw_agent_broker_service import api, router, settings, version
-from gustaw_agent_broker_service.agent_api import AgentApiProvider
-from gustaw_agent_broker_service.settings import AgentSettings, Settings
+from gustav_agent_broker_service import config as cfg
+from gustav_agent_broker_service import api, router, settings, version
+from gustav_agent_broker_service.agent_api import AgentApiProvider
+from gustav_agent_broker_service.settings import AgentSettings, Settings
 
 
 def test_settings_of_the_default_configuration() -> None:
     values = settings.from_config(settings.load(local_path=None))
     assert (values.hosts, values.port, values.heartbeat_interval, values.queue_limit, values.hostops_socket) == (
-        ("0.0.0.0",), 38443, 15.0, 100, "/run/gustaw/hostops.sock")
+        ("0.0.0.0",), 38443, 15.0, 100, "/run/gustav/hostops.sock")
     assert values.agents == (
-        AgentSettings("claude", "agent_api", "http://127.0.0.1:38444", "gustaw_claude_server", enabled=True),
+        AgentSettings("claude", "agent_api", "http://127.0.0.1:38444", "gustav_claude_server", enabled=True),
         AgentSettings("opencode", "opencode", "http://127.0.0.1:4096", "opencode", enabled=False,
                       workspace_root="/home/opencode/workspace"))
     assert values.log_level == "INFO"
@@ -100,7 +100,7 @@ def test_local_file_can_change_each_value_of_the_two_agents(tmp_path: Path) -> N
     local.write_text("agents:\n  opencode:\n    enabled: true\n    url: http://127.0.0.1:9\n    container: oc\n"
                      "  claude:\n    enabled: false\n    provider: opencode\n", encoding="utf-8")
     claude, opencode = settings.from_config(settings.load(local_path=local)).agents
-    assert claude == AgentSettings("claude", "opencode", "http://127.0.0.1:38444", "gustaw_claude_server", enabled=False)
+    assert claude == AgentSettings("claude", "opencode", "http://127.0.0.1:38444", "gustav_claude_server", enabled=False)
     assert opencode == AgentSettings("opencode", "opencode", "http://127.0.0.1:9", "oc", enabled=True,
                                      workspace_root="/home/opencode/workspace")
 

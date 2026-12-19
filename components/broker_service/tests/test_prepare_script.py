@@ -37,11 +37,11 @@ class Layout:
 
     @property
     def config_dir(self) -> Path:
-        return self.home / ".config" / "gustaw_agent_broker"
+        return self.home / ".config" / "gustav_agent_broker"
 
     @property
     def deploy_dir(self) -> Path:
-        return self.home / "containers" / "gustaw_agent_broker"
+        return self.home / "containers" / "gustav_agent_broker"
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "FAKE_DOCKER_LOG": str(self.docker_log),
@@ -143,7 +143,7 @@ def broker_service(path: Path) -> dict[str, object]:
 
 def test_compose_file_is_ready_for_hostops_and_the_credential_daemon() -> None:
     broker = broker_service(PROJECT / "compose.yaml")
-    assert broker["image"] == "ghcr.io/npstash/gustaw_agent_broker:<version>"
+    assert broker["image"] == "ghcr.io/npstash/gustav_agent_broker:<version>"
     assert broker["read_only"] is True and broker["security_opt"] == ["no-new-privileges:true"]
     tmpfs = broker["tmpfs"]
     assert isinstance(tmpfs, list) and any(str(t).startswith("/tmp:") for t in tmpfs)

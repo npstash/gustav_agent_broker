@@ -31,9 +31,9 @@ from typing import Literal
 from urllib.parse import quote
 
 import aiohttp
-from gustaw_agent_broker_client import messages
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
-from gustaw_agent_broker_client.messages import MessageError
+from gustav_agent_broker_client import messages
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_client.messages import MessageError
 from yarl import URL
 
 from . import logs

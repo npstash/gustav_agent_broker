@@ -19,7 +19,7 @@ from types import EllipsisType
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 
 class ConfigError(ValueError):

@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from gustaw_agent_broker_client.jsontypes import JsonValue
-from gustaw_agent_broker_service import config as cfg
+from gustav_agent_broker_client.jsontypes import JsonValue
+from gustav_agent_broker_service import config as cfg
 
 SAMPLE = """\
 # top comment

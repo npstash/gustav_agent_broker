@@ -1,7 +1,7 @@
 """The configuration of the broker service.
 
 ``config/config.yaml`` holds the default values. The optional local file ``local.yaml`` of the configuration
-folder ``${XDG_CONFIG_HOME:-$HOME/.config}/gustaw_agent_broker/`` replaces values of the same keys. A local file cannot add a key,
+folder ``${XDG_CONFIG_HOME:-$HOME/.config}/gustav_agent_broker/`` replaces values of the same keys. A local file cannot add a key,
 so it cannot add an agent. A relative path of ``cert.file`` starts at the configuration folder.
 """
 from __future__ import annotations
@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-from gustaw_agent_broker_client import RECONNECT_INTERVAL_S
-from gustaw_agent_broker_client.jsontypes import JsonValue
+from gustav_agent_broker_client import RECONNECT_INTERVAL_S
+from gustav_agent_broker_client.jsontypes import JsonValue
 
 from . import config as cfg
 from .config import resolve_path
@@ -21,7 +21,7 @@ from .config import resolve_path
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
 # The folder of the service below each XDG base folder.
-APP_FOLDER = Path("gustaw_agent_broker")
+APP_FOLDER = Path("gustav_agent_broker")
 
 
 def xdg_folder(variable: str, default: str) -> Path:
@@ -154,7 +154,7 @@ class Settings:
     port: int = 38443
     heartbeat_interval: float = 15.0
     queue_limit: int = 100
-    hostops_socket: str = "/run/gustaw/hostops.sock"
+    hostops_socket: str = "/run/gustav/hostops.sock"
     log_level: str = "INFO"
     cert_file: Path = field(default_factory=lambda: resolve_path(CONFIG_FOLDER, "server.crt"))
     reconnect_interval: float = RECONNECT_INTERVAL_S

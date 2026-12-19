@@ -12,7 +12,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
-from gustaw_agent_broker_client.jsontypes import JsonObject, JsonValue
+from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 # One event of a stream: the SSE event type and the checked body.
 type Event = tuple[str, JsonObject]

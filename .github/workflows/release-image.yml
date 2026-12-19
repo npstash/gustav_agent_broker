@@ -1,21 +1,21 @@
 name: Release image
 
-# A tag gustaw_agent_broker-vX.Y.Z builds the image ghcr.io/npstash/gustaw_agent_broker:X.Y.Z from the files of the
+# A tag gustav_agent_broker-vX.Y.Z builds the image ghcr.io/npstash/gustav_agent_broker:X.Y.Z from the files of the
 # tag, pushes it with the tags X.Y.Z and latest, and publishes a GitHub release with the deploy bundle
-# gustaw_agent_broker-deploy-X.Y.Z.tar.gz and SHA256SUMS. The tests of each component run first. The tag version
+# gustav_agent_broker-deploy-X.Y.Z.tar.gz and SHA256SUMS. The tests of each component run first. The tag version
 # must equal the version in components/broker_service/pyproject.toml.
 
 on:
   push:
-    tags: ['gustaw_agent_broker-v*']
+    tags: ['gustav_agent_broker-v*']
 
 permissions:
   contents: write
   packages: write
 
 env:
-  SERVICE: gustaw_agent_broker
-  IMAGE: ghcr.io/npstash/gustaw_agent_broker
+  SERVICE: gustav_agent_broker
+  IMAGE: ghcr.io/npstash/gustav_agent_broker
 
 jobs:
   test:
@@ -54,7 +54,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       # The base image floats: pull its tag, then build from the digest of the pulled image.
-      # The label gustaw.base.image of the image thus records the digest.
+      # The label gustav.base.image of the image thus records the digest.
       - name: Build the image
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -68,9 +68,9 @@ jobs:
           docker build \
               --build-arg "BASE_IMAGE=$base_ref" \
               --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --build-arg "GUSTAW_AGENT_BROKER_COMMIT=$(git rev-parse --short=12 HEAD)" \
-              --build-arg "GUSTAW_AGENT_BROKER_COMMIT_DATE=$(git log -1 --format=%cI)" \
-              --build-arg "GUSTAW_AGENT_BROKER_COMMIT_SUBJECT=$(git log -1 --format=%s)" \
+              --build-arg "GUSTAV_AGENT_BROKER_COMMIT=$(git rev-parse --short=12 HEAD)" \
+              --build-arg "GUSTAV_AGENT_BROKER_COMMIT_DATE=$(git log -1 --format=%cI)" \
+              --build-arg "GUSTAV_AGENT_BROKER_COMMIT_SUBJECT=$(git log -1 --format=%s)" \
               --label "org.opencontainers.image.source=$REPOSITORY" \
               --label "org.opencontainers.image.version=$VERSION" \
               -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \

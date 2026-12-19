@@ -27,7 +27,7 @@ if ! cmp -s requirements.txt "$venv/requirements.txt" 2>/dev/null \
 fi
 case "${1:-}" in
     "")
-        exec "$venv/bin/python" -m gustaw_agent_broker_service
+        exec "$venv/bin/python" -m gustav_agent_broker_service
         ;;
     test)
         shift
@@ -36,7 +36,7 @@ case "${1:-}" in
         ;;
     cert)
         shift
-        exec "$venv/bin/python" -m gustaw_agent_broker_service.certtool "$@"
+        exec "$venv/bin/python" -m gustav_agent_broker_service.certtool "$@"
         ;;
     *)
         echo "usage: run.sh | run.sh test [pytest args] | run.sh cert [--config FILE] [--vault NAME] [--system NAME] [--cert FILE] [--days N]" >&2

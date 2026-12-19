@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fake_agent import FakeAgent
 
-from gustaw_agent_broker_client.contract import CASES, run_contract
+from gustav_agent_broker_client.contract import CASES, run_contract
 
 
 def test_fake_agent_passes_the_contract(tmp_path: Path) -> None:

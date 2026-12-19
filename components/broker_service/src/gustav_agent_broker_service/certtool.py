@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from gustaw_agent_broker_client.jsontypes import JsonValue
+from gustav_agent_broker_client.jsontypes import JsonValue
 
 from . import config as cfg
 

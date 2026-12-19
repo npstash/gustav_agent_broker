@@ -1,11 +1,21 @@
 # Releases
 
-## gustaw-agent-broker-service 0.1.1 — 2026-12-16 — aea39d882bdb
+## gustav-agent-broker-service 0.1.2 — 2026-12-19 — 3ce023ded5f6
+
+### Functional changes
+- The project has the new name gustav. The image is `ghcr.io/npstash/gustav_agent_broker`, and the service, its environment variables and its folders use the name `gustav_agent_broker`.
+
+## gustav-agent-broker-client 0.1.1 — 2026-12-19 — 3ce023ded5f6
+
+### Functional changes
+- The wheel has the new name `gustav-agent-broker-client`, and its Python package is `gustav_agent_broker_client`.
+
+## gustav-agent-broker-service 0.1.1 — 2026-12-16 — aea39d882bdb
 
 ### Functional changes
 - The configuration has no key `streams.heartbeat_timeout_s`. The broker never used this key.
 
-## gustaw-agent-broker-service 0.1.0 — 2026-12-14 — 111c05470e8a
+## gustav-agent-broker-service 0.1.0 — 2026-12-14 — 111c05470e8a
 
 ### Functional changes
 - A session is the work of one client and one user with one agent. Each session has one current chat.
@@ -19,13 +29,13 @@
 - The deletion of a session keeps its chat.
 - A change of the chat runs to its end also when the client cancels the request.
 
-## gustaw-agent-broker-client 0.1.0 — 2026-12-14 — 1d15adf26fd2
+## gustav-agent-broker-client 0.1.0 — 2026-12-14 — 1d15adf26fd2
 
 ### Functional changes
 - The client library supports sessions with a current chat, chats and users of the broker 0.1.0.
 - The fake broker and the contract suite include the rules of chats and users.
 
-## gustaw-agent-broker-service 0.0.5 — 2026-12-14 — af1bf3eade2a
+## gustav-agent-broker-service 0.0.5 — 2026-12-14 — af1bf3eade2a
 
 ### Functional changes
 - A client can give instructions for the agent with a new session and in the session settings.
@@ -35,28 +45,28 @@
 ### Bug fixes
 - A short English status text gets the language `en`, not the language of the session.
 
-## gustaw-agent-broker-client 0.0.3 — 2026-12-13 — 922951ccad41
+## gustav-agent-broker-client 0.0.3 — 2026-12-13 — 922951ccad41
 
 ### Functional changes
 - A new session and the session settings accept instructions for the agent.
 - A status and a notice of an agent can have a language.
 
-## gustaw-agent-broker-service 0.0.4 — 2026-12-11 — 158ca3d836fc
+## gustav-agent-broker-service 0.0.4 — 2026-12-11 — 158ca3d836fc
 
 ### Functional changes
 - The broker uses maya-auth 0.0.5. It needs a credential daemon with the socket protocol of that version.
 
-## gustaw-agent-broker-service 0.0.3 — 2026-12-11 — cdfce6d843c6
+## gustav-agent-broker-service 0.0.3 — 2026-12-11 — cdfce6d843c6
 
 ### Functional changes
-- The broker controls the agent containers through the JSON-RPC protocol of hostops (`gustaw-hostops-client` 0.0.1).
+- The broker controls the agent containers through the JSON-RPC protocol of hostops (`gustav-hostops-client` 0.0.1).
 
-## gustaw-agent-broker-client 0.0.2 — 2026-12-11 — bdb1f06a8b39
+## gustav-agent-broker-client 0.0.2 — 2026-12-11 — bdb1f06a8b39
 
 ### Functional changes
 - The wheel contains a verified fake broker and the contract suite of the broker API for client tests.
 
-## gustaw-agent-broker-service 0.0.2 — 2026-12-11 — 3c16654084be
+## gustav-agent-broker-service 0.0.2 — 2026-12-11 — 3c16654084be
 
 ### Functional changes
 - The broker controls the agent containers only through hostops. It has no Docker socket mode.
@@ -64,7 +74,7 @@
 - The broker reads each configured secret at the start. A missing secret stops the start.
 - The broker uses maya-auth 0.0.3.
 
-## gustaw-agent-broker-service 0.0.1 — 2026-12-10 — f3153f151b97
+## gustav-agent-broker-service 0.0.1 — 2026-12-10 — f3153f151b97
 
 ### Functional changes
 - The broker gives one HTTPS API with a login for the agents Claude server and OpenCode.
@@ -75,10 +85,10 @@
 - The broker gets its secrets from the credential store of maya-auth.
 - A release gives a container image and a deploy bundle.
 
-## gustaw-agent-broker-client 0.0.1 — 2026-12-10 — f3153f151b97
+## gustav-agent-broker-client 0.0.1 — 2026-12-10 — f3153f151b97
 
 ### Functional changes
-- The wheel `gustaw-agent-broker-client` gives a typed client of the broker API: a broker client and session clients.
+- The wheel `gustav-agent-broker-client` gives a typed client of the broker API: a broker client and session clients.
 - The wheel contains the message schema as package data.
 - The event streams connect again after a failure.
 - The client needs only the packages `aiohttp` and `jsonschema`.
