@@ -1,28 +1,18 @@
 """The verified fake of the broker API, for the tests of the client library and of each client.
 
-It runs on 127.0.0.1 with TLS. The certificate has the kind of the certificate of the broker. The
-caller gives its folder. The private key is a test key, not a secret. The contract suite of the
-broker API runs against this fake.
+It runs on 127.0.0.1 with HTTP. The contract suite of the broker API runs against this fake.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
-import datetime
-import ipaddress
 import socket
-import ssl
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from aiohttp import web
 from aiohttp.typedefs import Handler
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .. import messages, sse
 from ..jsontypes import JsonObject, JsonValue
@@ -31,42 +21,6 @@ USERNAME = "broker-user"
 PASSWORD = "broker-test-password"
 CREATED_AT = "2026-11-16T10:00:00Z"
 CLOSE = b""   # an item of a stream queue: close the stream
-
-
-@dataclass
-class TlsFiles:
-    cert: Path
-    key: Path
-
-
-def alt_name(name: str) -> x509.GeneralName:
-    """An IP address entry for an IP address, else a DNS name."""
-    try:
-        return x509.IPAddress(ipaddress.ip_address(name))
-    except ValueError:
-        return x509.DNSName(name)
-
-
-def make_tls_files(folder: Path, names: list[str] | None = None) -> TlsFiles:
-    """Make a self-signed ECDSA P-256 key pair in ``folder``, valid for 2 days."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "agent-broker")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
-        x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(minutes=5)).not_valid_after(now + datetime.timedelta(days=2))
-        .add_extension(x509.SubjectAlternativeName([alt_name(n) for n in names or ["localhost", "127.0.0.1"]]),
-                       critical=False)
-        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-        .sign(key, hashes.SHA256()))
-    folder.mkdir(parents=True, exist_ok=True)
-    files = TlsFiles(folder / "server.crt", folder / "server.key")
-    files.cert.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    files.key.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                            serialization.NoEncryption()))
-    return files
 
 
 def error(status: int, code: str, text: str) -> web.Response:
@@ -96,7 +50,6 @@ class Request:
 @dataclass
 class FakeBroker:
     """The state of the fake broker. The tests change it and read it."""
-    tls: TlsFiles
     agents: dict[str, str] = field(default_factory=lambda: {"claude": "running", "opencode": "exited"})
     config: dict[str, dict[str, JsonValue]] = field(default_factory=lambda: {
         "claude": {"claude.model": "opus", "log.level": "INFO"}})
@@ -140,7 +93,7 @@ class FakeBroker:
 
     @property
     def url(self) -> str:
-        return f"https://127.0.0.1:{self.port}"
+        return f"http://127.0.0.1:{self.port}"
 
     async def start(self) -> None:
         app = web.Application(middlewares=[self._middleware])
@@ -165,14 +118,12 @@ class FakeBroker:
             web.post("/agents/{agent}/sessions/{id}/commands", self._command),
             web.post("/agents/{agent}/sessions/{id}/interrupt", self._interrupt),
         ])
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(str(self.tls.cert), str(self.tls.key))
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.bind(("127.0.0.1", 0))
         self.port = sock.getsockname()[1]
         self._runner = web.AppRunner(app, handler_cancellation=True, shutdown_timeout=0.5)
         await self._runner.setup()
-        await web.SockSite(self._runner, sock, ssl_context=context).start()
+        await web.SockSite(self._runner, sock).start()
 
     async def stop(self) -> None:
         self.close_all_streams()

@@ -2,7 +2,6 @@
 # Launcher of the broker service.
 #   run.sh                      in a venv: run the broker service in the foreground
 #   run.sh test [pytest args]   in a venv: install the dev requirements and run the checks and the tests
-#   run.sh cert [args]          in a venv: make a new key pair for the broker (certtool)
 # The venv installs the component client from ../client as a path dependency (requirements.txt).
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,12 +33,8 @@ case "${1:-}" in
         "$venv/bin/python" -m pip install --quiet -r requirements-dev.txt
         exec "$venv/bin/python" -m pytest tests "$@"
         ;;
-    cert)
-        shift
-        exec "$venv/bin/python" -m gustav_agent_broker_service.certtool "$@"
-        ;;
     *)
-        echo "usage: run.sh | run.sh test [pytest args] | run.sh cert [--config FILE] [--vault NAME] [--system NAME] [--cert FILE] [--days N]" >&2
+        echo "usage: run.sh | run.sh test [pytest args]" >&2
         exit 2
         ;;
 esac

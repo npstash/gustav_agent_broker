@@ -14,7 +14,7 @@ The Agent Broker gives one API for several coding agents. A client selects an ag
 - Quality attributes: none defined. This project has no QAS.
 - Constraints:
   - The broker keeps no state on disk. A restart of the broker loses no data.
-  - The broker is the only service with TLS and with a port on the LAN. Each agent listens on `127.0.0.1` only, with no TLS.
+  - The broker and the agents are containers in the Docker network `gustav`. They use HTTP with no TLS and publish no port. The broker and the clients reach each other by container name.
   - The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
   - Each client uses one agent and one session at a time. Several clients work in parallel. Several users share one agent.
   - The broker and the agents trust their clients. They do not check who the client is or which user it names. Nothing separates the users on the agent side (section 11).
@@ -27,11 +27,11 @@ System boundary: the broker service, its client library and the agent API contra
 
 ```mermaid
 flowchart TD
-    C1[Voice client<br/><i>client</i>] -->|commands, events, HTTPS| B[Agent Broker<br/><i>this system</i>]
-    C2[RAG client<br/><i>client, future</i>] -->|commands, events, HTTPS| B
-    C3[Security scanner<br/><i>client</i>] -->|commands, events, HTTPS| B
-    B -->|agent API, HTTP on 127.0.0.1| A1[Claude server<br/><i>agent</i>]
-    B -->|OpenCode API, HTTP on 127.0.0.1| A2[OpenCode<br/><i>agent</i>]
+    C1[Voice client<br/><i>client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
+    C2[RAG client<br/><i>client, future</i>] -->|commands, events, HTTP| B
+    C3[Security scanner<br/><i>client</i>] -->|commands, events, HTTP| B
+    B -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
+    B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project gustav_hostops</i>]
     H --> D[Docker engine<br/><i>external system</i>]
     B -->|gets secrets with maya-auth, Unix socket| K[Credential daemon<br/><i>external system, maya-auth-vaultkeeper-daemon</i>]
@@ -52,9 +52,8 @@ flowchart TD
 flowchart TD
     C[Client program] --> L
     subgraph S[Agent Broker project]
-        L[Client library<br/><i>Python wheel</i>] -->|JSON and SSE, HTTPS| B[Broker service<br/><i>Python, aiohttp, Docker container</i>]
+        L[Client library<br/><i>Python wheel</i>] -->|JSON and SSE, HTTP| B[Broker service<br/><i>Python, aiohttp, Docker container</i>]
         SC[Agent API contract<br/><i>JSON Schema file</i>]
-        CT[certtool<br/><i>Python, command line</i>]
     end
     B -->|agent API| A1[Claude server]
     B -->|OpenCode API| A2[OpenCode]
@@ -63,10 +62,9 @@ flowchart TD
     L -.->|uses| SC
 ```
 
-- **Broker service:** the HTTPS API, the routing to the agents, the event streams and the container control. Folder `components/broker_service`, package `gustav_agent_broker_service`.
-- **Client library:** the broker client, the session client, the message schema, the contract suites and the verified fake of the broker API. Folder `components/client`, package `gustav_agent_broker_client`, wheel `gustav-agent-broker-client`. Its only dependencies are aiohttp and jsonschema. The extra `testing` adds cryptography for the verified fake. Each client project installs the wheel of a release (section 9).
+- **Broker service:** the HTTP API, the routing to the agents, the event streams and the container control. Folder `components/broker_service`, package `gustav_agent_broker_service`.
+- **Client library:** the broker client, the session client, the message schema, the contract suites and the verified fake of the broker API. Folder `components/client`, package `gustav_agent_broker_client`, wheel `gustav-agent-broker-client`. Its only dependencies are aiohttp and jsonschema. Each client project installs the wheel of a release (section 9).
 - **Agent API contract:** `messages.schema.json` (section 8.2) and the operations of section 6.1.2. An agent that implements it needs no adapter.
-- **certtool:** a command of the broker service (section 6.1.4). It makes the key pair of the broker. It writes the key to a file and prints the `auth` command that puts it into the vault.
 
 ## 5. Components (C4 level 3)
 
@@ -90,7 +88,7 @@ flowchart TD
     CC -->|hostops socket| H[hostops]
 ```
 
-- **api:** TLS, HTTP basic authentication, validation of each message against the schema, error answers.
+- **api:** HTTP basic authentication, validation of each message against the schema, error answers.
 - **router:** finds the provider of the agent that the URL names.
 - **provider:** the interface to one kind of agent. The configuration gives the provider of each agent.
   - **agent_api:** passes each call to an agent that implements the agent API.
@@ -110,7 +108,7 @@ flowchart TD
 
 #### 6.1.1 Broker API
 
-HTTPS on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each request needs HTTP basic authentication with the API login (section 8.4). All clients use the same login. Section 8.2 gives the schema of each message.
+HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each request needs HTTP basic authentication with the API login (section 8.4). All clients use the same login. Section 8.2 gives the schema of each message.
 
 `{agent}` is the name of an agent from the configuration. `{id}` is a session ID that the agent or its provider made. `{chat}` is a chat ID that the agent made.
 
@@ -246,16 +244,16 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 
 **Heartbeat.** The broker writes an SSE comment line on each stream after HEARTBEAT_INTERVAL (15 s) with no data. A client that gets no data for HEARTBEAT_TIMEOUT (45 s) closes the connection and connects again. If a heartbeat write fails, the broker closes the upstream stream of that client.
 
-**Test doubles.** The package `gustav_agent_broker_client.testing` of the wheel has the verified fake of this API (`FakeBroker`) and its contract suite (`run_broker_contract`). Install it with the extra `testing`, e.g. `gustav-agent-broker-client[testing]`.
+**Test doubles.** The package `gustav_agent_broker_client.testing` of the wheel has the verified fake of this API (`FakeBroker`) and its contract suite (`run_broker_contract`).
 
-- The fake runs on 127.0.0.1 with TLS. `make_tls_files` makes its key pair, of the kind of the certificate of the broker. The key is a test key.
+- The fake runs on 127.0.0.1 with HTTP.
 - A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
 - `run_broker_contract` has the parameter `skip`: the names of cases that do not apply to an agent, e.g. `clear_gives_a_new_chat` for the provider `opencode`.
 - The tests of the client library run the contract suite against the fake. The tests of the broker service run it against the broker.
 
 #### 6.1.2 Agent API
 
-An agent implements this API to work with the provider `agent_api`. HTTP on `127.0.0.1`, with no TLS and no authentication. The messages are the same as in section 6.1.1.
+An agent implements this API to work with the provider `agent_api`. HTTP, with no TLS. The broker sends its login at the agent with HTTP basic authentication in each request, also for each stream (section 8.4). The messages are the same as in section 6.1.1.
 
 | Operation | Description |
 | --- | --- |
@@ -297,13 +295,13 @@ Rules for an agent:
 | Broker client | Made with the broker URL, the login and a client ID. Lists the agents. Starts, stops and restarts an agent. Reads and sets the configuration of an agent. Gives the events of the broker stream. Lists the models and the efforts of an agent. Lists the sessions of its client ID, optionally of one user. Lists the chats of a user. Creates a session (user, first chat, optional tool policy, optional instructions) and returns a session client. Reads a session. Changes the settings of a session. Changes the current chat of a session. Returns a session client for a known session ID. Deletes a session. Deletes a chat. |
 | Session client | Sends a command. Sends an interrupt. Changes the model or the effort of its current chat, or its instructions. Changes its current chat. Gives the events of the session stream. Closes. |
 
-- A program makes a broker client with the broker URL, the username, the password, its client ID and `cert_file`. `cert_file` is required: the certificate of the broker on its host. One process can hold several broker clients.
+- A program makes a broker client with the broker URL (`http://...`), the username, the password and its client ID. One process can hold several broker clients.
 - Optional parameters: `heartbeat_timeout` (HEARTBEAT_TIMEOUT (45 s)), `reconnect_interval` (RECONNECT_INTERVAL (5 s)), `request_timeout` (REQUEST_TIMEOUT (15 s)), `agent_control_timeout` (AGENT_CONTROL_TIMEOUT (60 s)), `on_connection`.
 - The library reads no vault. The program gives the login from its own vault.
 - A session client holds one session stream. It connects the stream when the program makes it. It connects again after a heartbeat timeout or a closed stream, until it is closed.
 - After each connect, the first event of a session stream is `state`. `connection_state` and `on_connection` give the state of the connection.
 - A `404` for a session stream ends its events with `SessionGoneError`. The client does not connect again.
-- A `401` or a TLS verification failure ends the events of each stream with `UnauthorizedError` or `BrokerTlsError`. The connection state is `failed`. The client does not connect again.
+- A `401` ends the events of each stream with `UnauthorizedError`. The connection state is `failed`. The client does not connect again.
 - The client tries again after a `503` and when the broker is not reachable.
 - An event that breaks the schema comes as `InvalidEvent`. The stream continues.
 - The first chat of a new session and a new current chat are a `NewChat` (workspace, model, optional effort, `force`) or an `ExistingChat` (the chat ID).
@@ -321,7 +319,6 @@ Rules for an agent:
 | Operation | Description |
 | --- | --- |
 | `run.sh` | Component broker_service. Runs the broker service in the foreground until SIGTERM or SIGINT. |
-| `run.sh cert [--config FILE] [--vault NAME] [--system NAME] [--cert FILE] [--days N]` | Component broker_service. Makes a new key pair with the names of CERT_NAMES. FILE gives the values of the host: `cert.names`, `cert.file` and the system of the key, `credentials.secrets.tls_private_key.system`. The options replace the vault, the system, the certificate file and the validity. A relative `cert.file` starts at the folder of FILE. Writes the certificate to `cert.file`, and the key to `key.pem` beside it with the mode 600. Stops if `key.pem` exists. Prints `auth --vault <vault> set-system <system> --secret-file <key>=<path of key.pem>`, and that the user must delete `key.pem` afterwards. |
 | `run.sh test` | Each component. Installs the test dependencies and runs the type check (mypy, strict) and the tests. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the configuration folder and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9). |
 
@@ -572,24 +569,23 @@ Changes against the schema of the earlier API of the Claude server:
 | `streams.queue_limit` | STREAM_QUEUE_LIMIT of the broker |
 | `docker.hostops` | HOSTOPS_SOCKET |
 | `language.languages`, `language.threshold`, `language.min_words` | LANGUAGES, LANGUAGE_THRESHOLD, LANGUAGE_MIN_WORDS |
-| `cert.file` | The certificate file |
 | `credentials.vault`, `credentials.socket`, `credentials.secrets` | VAULT, CREDENTIAL_SOCKET, and the system, the key and the environment variable of each secret. The local file gives the vault and the system of each secret |
 
 The client library reads no key of this file. HEARTBEAT_TIMEOUT (45 s), RECONNECT_INTERVAL (5 s), AGENT_CONTROL_TIMEOUT (60 s) and its own STREAM_QUEUE_LIMIT (100) are values of the client library (section 12).
 
-`config/certtool.yaml` of the component broker_service holds the defaults of `cert.file`, `cert.names` (CERT_NAMES), `cert.validity_years` (CERT_VALIDITY), and the vault and the key of the TLS key for the printed `auth` command. certtool reads it. The file of `run.sh cert --config FILE` replaces the values of a host. Keep it in the deployment project of the host.
-
 The file holds all settings of the two supported agents, `claude` and `opencode`. A local file (`local.yaml` of `${XDG_CONFIG_HOME:-$HOME/.config}/gustav_agent_broker/`) can change each value of these agents, also `enabled`. It cannot add another agent. A local file cannot add a key. A local value replaces the default value of the same key. The service reads the local file at the start.
 
-The service parses the `credentials` section into typed values at the start. The vault and the system of each secret are empty in `config/config.yaml`: the local file of the host gives them. A local file of certtool can add a field to a value with a validator: the file of `run.sh cert --config FILE` gives the system of the TLS key.
+The service parses the `credentials` section into typed values at the start. The vault and the system of each secret are empty in `config/config.yaml`: the local file of the host gives them.
 
 
 Default agents:
 
 | Name | Enabled | Provider | URL | Container |
 | --- | --- | --- | --- | --- |
-| `claude` | yes | `agent_api` | `http://127.0.0.1:38444` | `gustav_claude_server` |
-| `opencode` | no (a host enables it in `local.yaml`) | `opencode` | `http://127.0.0.1:4096` | `opencode` |
+| `claude` | yes | `agent_api` | `http://gustav_claude_server:38444` | `gustav_claude_server` |
+| `opencode` | no (a host enables it in `local.yaml`) | `opencode` | `http://opencode:4096` | `opencode` |
+
+Each URL names the container of the agent. The broker reaches it in the Docker network `gustav`.
 
 ### 8.4 Secrets
 
@@ -601,20 +597,19 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 
 | Secret | Vault key | Environment variable | Used by |
 | --- | --- | --- | --- |
-| TLS private key (PEM) | `private_key` | `GUSTAV_AGENT_BROKER_TLS_PRIVATE_KEY` (use `_FILE`: an env file holds one line only) | Broker service |
 | API login | `username` and `password` | `GUSTAV_AGENT_BROKER_API_USERNAME`, `GUSTAV_AGENT_BROKER_API_PASSWORD` | Broker service |
 | OpenCode password | `password` | `GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD` | Provider `opencode` |
+| Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Provider `agent_api`: HTTP basic authentication in each request to the agent |
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
-- A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600. An env file holds one line for each value: the TLS key comes from a file of the configuration folder, mode 600, through `GUSTAV_AGENT_BROKER_TLS_PRIVATE_KEY_FILE`.
+- A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
 - A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml`. Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
-- `certtool` writes the TLS key to `key.pem`. The user puts it into this vault with the printed `auth` command, then deletes the file.
 - A client project keeps its own copy of the API login in its own vault.
 
 ## 9. Deployment
 
 - The target environment: Ubuntu Server 26.04 LTS, Docker Engine with the rootful daemon.
-- The broker runs as one Docker container on the target host, with the host network.
+- The broker runs as one Docker container on the target host, in the Docker network `gustav`. It publishes no port.
 - The tag `gustav_agent_broker-vX.Y.Z` runs the image release workflow. It runs the tests of each component, then builds the image `ghcr.io/npstash/gustav_agent_broker:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `components/broker_service/pyproject.toml`.
 - The tag `gustav-agent-broker-client-vX.Y.Z` runs the client release workflow. It runs the tests of the client, then publishes a release with the wheel and `SHA256SUMS`. The tag version must be the version of `components/client/pyproject.toml`. A client project installs the wheel of a release, pinned by URL.
 - The image is built from `ubuntu:26.04` with Python 3.14 in a venv. It holds the files of the repository (both components) in `/opt/gustav_agent_broker`. It installs maya-auth and the client of hostops only as their release wheels. It holds no secret and no vault.
@@ -622,23 +617,23 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 - The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
 - A host mounts `/run/gustav` read-only at `/run/gustav` with `compose.override.yaml`: the sockets of hostops and of the credential daemon. The container has no vault, no vault tool and no Docker socket.
 - The container runs as the service user of the host, if the host names one: `SERVICE_USER` of `config/service.env` beside the override file. Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID (`HOST_UID`, `HOST_GID`). The process never runs as root.
-- The container has a read-only rootfs and `no-new-privileges`. hostops and the credential daemon refuse a caller without them. HOME is the `tmpfs` `/home/gustav_agent_broker` of the process user. It holds the scratch folder of the TLS key. `/tmp` is a `tmpfs` of the process user too.
+- The container has a read-only rootfs and `no-new-privileges`. hostops and the credential daemon refuse a caller without them. HOME is the `tmpfs` `/home/gustav_agent_broker` of the process user. `/tmp` is a `tmpfs` of the process user too.
 - Container control: hostops controls the agent containers. The grants of the broker are host values: the host gives `hostops-grants.override.yaml` beside the override file.
 - `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-auth-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
 - A restart of the container does not update the code. A new release and `deploy.sh` do.
-- `compose.yaml` of this project defines the container `gustav_agent_broker`, with the host network and the restart policy `unless-stopped`. It holds no value of a host.
-- Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml`, the certificate and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
+- `compose.yaml` of this project defines the container `gustav_agent_broker`, with the restart policy `unless-stopped`. It holds no value of a host.
+- The container joins the network key `gustav` with the name `gustav`. Each gustav project uses this key and this name. The first project that starts makes the network. The others use it. Compose shows a warning for a network of another project.
+- Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
 - The service writes its log lines to the standard error output. The first line gives the version: the commit, its date and its subject. The image gives them in `GUSTAV_AGENT_BROKER_COMMIT`, `GUSTAV_AGENT_BROKER_COMMIT_DATE` and `GUSTAV_AGENT_BROKER_COMMIT_SUBJECT`.
-- First start on a host: put the secrets into the vault, or into the env file. Make the certificate with `run.sh cert --config FILE`. Put the key into the vault with the printed command, then delete `key.pem`. Deploy the certificate as `server.crt`. Then deploy the release with `deploy.sh`.
-- The certificate is self-signed: ECDSA P-256, valid CERT_VALIDITY (10 years), names CERT_NAMES. This repository holds no certificate. The deployment project of the host keeps it and deploys it as `server.crt` into the configuration folder (`cert.file`). Each client gives the file of its host.
+- First start on a host: put the secrets into the vault, or into the env file. Then deploy the release with `deploy.sh`.
 
 | Dependency | Container | Use |
 | --- | --- | --- |
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
-| cryptography | Broker service (certtool); client library, extra `testing` | The key pair of the broker; the key pair of the verified fake of the broker API |
+| cryptography | Broker service | A dependency of maya-auth |
 | hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.1 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-auth (wheel 0.0.5) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-auth-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
@@ -661,7 +656,7 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 - Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
-- Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the certificate, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
+- Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
 
 ## 12. Default values
 
@@ -694,8 +689,6 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | LANGUAGES | `en`, `pl` | — | `language.languages` | Languages of the detection of the free texts; the first is the language of a new session |
 | LANGUAGE_THRESHOLD | 0.70 | — | `language.threshold` | Minimum confidence to use the detected language |
 | LANGUAGE_MIN_WORDS | 4 | words | `language.min_words` | A shorter text gets the current language of the session |
-| CERT_NAMES | `localhost`, `127.0.0.1` | — | `cert.names` (certtool) | Names in the certificate. The file of `--config` gives the names and addresses of the target host |
-| CERT_VALIDITY | 10 | years | `cert.validity_years` (certtool) | Validity of the certificate |
 | DEFAULT_MODEL | each agent defines it | — | — | Model in `ModelList`: the starting value of a client |
 | OPENCODE_WORKSPACE_ROOT | `/home/opencode/workspace` | — | `agents.<name>.workspace_root` | The folder of the user roots in the container of OpenCode |
 | USER_ID_MAX | 32 | characters | — | Maximum length of a user ID |

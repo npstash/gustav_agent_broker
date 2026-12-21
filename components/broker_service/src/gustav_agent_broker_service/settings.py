@@ -2,7 +2,7 @@
 
 ``config/config.yaml`` holds the default values. The optional local file ``local.yaml`` of the configuration
 folder ``${XDG_CONFIG_HOME:-$HOME/.config}/gustav_agent_broker/`` replaces values of the same keys. A local file cannot add a key,
-so it cannot add an agent. A relative path of ``cert.file`` starts at the configuration folder.
+so it cannot add an agent.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from gustav_agent_broker_client import RECONNECT_INTERVAL_S
 from gustav_agent_broker_client.jsontypes import JsonValue
 
 from . import config as cfg
-from .config import resolve_path
 
 PROJECT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = PROJECT / "config" / "config.yaml"
@@ -32,19 +31,17 @@ def xdg_folder(variable: str, default: str) -> Path:
 
 CONFIG_FOLDER = xdg_folder("XDG_CONFIG_HOME", ".config")
 LOCAL_CONFIG = CONFIG_FOLDER / "local.yaml"
-# The private key goes into a file here for some milliseconds only (see tls.server_context).
-# The XDG runtime folder, else the cache folder: in the container, both are in the tmpfs HOME.
-TLS_SCRATCH = xdg_folder("XDG_RUNTIME_DIR", ".cache") / "tls"
 
 PROVIDERS = ("agent_api", "opencode")
 
 
 class SecretName(StrEnum):
     """The secrets of the service: the keys of ``credentials.secrets``."""
-    TLS_PRIVATE_KEY = "tls_private_key"
     API_USERNAME = "api_username"
     API_PASSWORD = "api_password"
     OPENCODE_PASSWORD = "opencode_password"
+    CLAUDE_USERNAME = "claude_username"
+    CLAUDE_PASSWORD = "claude_password"
 
 
 # The timeouts of the broker:
@@ -55,11 +52,6 @@ DOCKER_INSPECT_TIMEOUT_S = 10.0
 # - The broker waits DOCKER_CONTROL_TIMEOUT for start, stop and restart. It is less than AGENT_CONTROL_TIMEOUT (60 s)
 #   of the client, so that the client gets the answer of the broker.
 DOCKER_CONTROL_TIMEOUT_S = 55.0
-
-
-def _text(value: JsonValue) -> None:
-    if not isinstance(value, str) or not value:
-        raise cfg.ConfigError("the value must be a text that is not empty")
 
 
 def hosts(value: JsonValue) -> tuple[str, ...]:
@@ -113,7 +105,6 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "docker.hostops": _hostops_socket,
     "language.threshold": cfg.number_range(0.0, 1.0),
     "language.min_words": cfg.number_range(1, 100),
-    "cert.file": _text,
     "credentials.vault": lambda value: None,
     "credentials.socket": _socket_path,
 }
@@ -156,7 +147,6 @@ class Settings:
     queue_limit: int = 100
     hostops_socket: str = "/run/gustav/hostops.sock"
     log_level: str = "INFO"
-    cert_file: Path = field(default_factory=lambda: resolve_path(CONFIG_FOLDER, "server.crt"))
     reconnect_interval: float = RECONNECT_INTERVAL_S
     agent_request_timeout: float = AGENT_REQUEST_TIMEOUT_S
     docker_inspect_timeout: float = DOCKER_INSPECT_TIMEOUT_S
@@ -209,7 +199,6 @@ def from_config(conf: cfg.ConfigFile) -> Settings:
         queue_limit=conf.get_int("streams.queue_limit"),
         hostops_socket=conf.get_str("docker.hostops"),
         log_level=conf.get_str("log.level").upper(),
-        cert_file=resolve_path(CONFIG_FOLDER, conf.get_str("cert.file")),
         languages=tuple(str(v) for v in conf.get_list("language.languages")),
         language_threshold=conf.get_float("language.threshold"),
         language_min_words=conf.get_int("language.min_words"),

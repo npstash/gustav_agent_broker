@@ -1,6 +1,6 @@
 """The provider ``agent_api``: HTTP to an agent that implements the agent API.
 
-The URL of the agent is local. The connection has no TLS and no authentication.
+The connection has no TLS. With a login, each request has HTTP basic authentication.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from gustav_agent_broker_client.messages import MessageError
 
 from . import logs
 from .errors import AgentError, AgentUnavailableError
-from .provider import AgentProvider, Event, UpstreamStream
+from .provider import AgentProvider, BasicLogin, Event, UpstreamStream
 
 log = logs.get("provider")
 
@@ -101,10 +101,14 @@ class SseStream(UpstreamStream):
 
 
 class AgentApiProvider(AgentProvider):
-    """The provider of an agent that implements the agent API. ``url`` is the local URL of the agent."""
+    """The provider of an agent that implements the agent API. ``url`` is the URL of the agent.
 
-    def __init__(self, agent: str, url: str, request_timeout: float):
+    ``login`` is the login of the broker at the agent. Without it, the requests have no authentication.
+    """
+
+    def __init__(self, agent: str, url: str, request_timeout: float, login: BasicLogin | None = None):
         self._agent = agent
+        self._headers = {"Authorization": login.header()} if login is not None else {}
         self.url = url.rstrip("/")
         self.request_timeout = request_timeout
         self._session: aiohttp.ClientSession | None = None
@@ -120,7 +124,7 @@ class AgentApiProvider(AgentProvider):
     def _http(self) -> aiohttp.ClientSession:
         if self._session is None:
             # No limit of connections: each client session stream holds one connection.
-            self._session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=0))
+            self._session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=0), headers=self._headers)
         return self._session
 
     async def close(self) -> None:

@@ -11,7 +11,7 @@ from docker_host import DockerHost, docker_event
 from fake_agent import FakeAgent
 from gustav_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
 from maya_auth import CredentialStore
-from rig import CONTAINER, engine, make_tls, pending_tasks, settings_for, until
+from rig import CONTAINER, engine, pending_tasks, settings_for, until
 
 import gustav_agent_broker_client as abc_
 from gustav_agent_broker_client.models import ContainerState
@@ -19,7 +19,6 @@ from gustav_agent_broker_service.app import Broker
 from gustav_agent_broker_service.docker import ContainerEvent
 from gustav_agent_broker_service.errors import ContainerMissingError, DockerUnavailableError
 from gustav_agent_broker_service.hostops import HostopsEngine, HostopsError
-from gustav_agent_broker_service.tls import server_context
 
 NOT_GRANTED = -32001
 FAILED = -32002
@@ -190,17 +189,15 @@ def test_failed_watch_ends_the_events_with_an_error_and_closes_the_other_streams
 
 def test_broker_controls_the_agent_through_hostops(tmp_path: Path, store: CredentialStore) -> None:
     async def main() -> None:
-        tls = make_tls(tmp_path / "tls")
         agent = FakeAgent()
         host = DockerHost()
         await agent.start()
-        broker = Broker(settings_for(agent, tls), store, server_context(tls.cert, tls.key_pem, tmp_path / "scratch"),
-                        docker=engine(host=host))
+        broker = Broker(settings_for(agent), store, docker=engine(host=host))
         await broker.start()
         try:
             await until(lambda: host.watches(CONTAINER) >= 1 and agent.open_agent_streams == 1)
-            client = abc_.HttpBrokerClient(f"https://127.0.0.1:{broker.port}", "broker-user", "broker-test-password",
-                                           "client-1", cert_file=tls.cert, heartbeat_timeout=30, reconnect_interval=0.1,
+            client = abc_.HttpBrokerClient(f"http://127.0.0.1:{broker.port}", "broker-user", "broker-test-password",
+                                           "client-1", heartbeat_timeout=30, reconnect_interval=0.1,
                                            request_timeout=5)
             async with client as bc:
                 [info] = await bc.list_agents()

@@ -17,19 +17,12 @@ def test_settings_of_the_default_configuration() -> None:
     assert (values.hosts, values.port, values.heartbeat_interval, values.queue_limit, values.hostops_socket) == (
         ("0.0.0.0",), 38443, 15.0, 100, "/run/gustav/hostops.sock")
     assert values.agents == (
-        AgentSettings("claude", "agent_api", "http://127.0.0.1:38444", "gustav_claude_server", enabled=True),
-        AgentSettings("opencode", "opencode", "http://127.0.0.1:4096", "opencode", enabled=False,
+        AgentSettings("claude", "agent_api", "http://gustav_claude_server:38444", "gustav_claude_server", enabled=True),
+        AgentSettings("opencode", "opencode", "http://opencode:4096", "opencode", enabled=False,
                       workspace_root="/home/opencode/workspace"))
     assert values.log_level == "INFO"
-    assert values.cert_file == (settings.CONFIG_FOLDER / "server.crt").resolve()
     assert values.reconnect_interval == 5.0
     assert values.docker_control_timeout < 60.0   # the broker answers before AGENT_CONTROL_TIMEOUT of the client
-
-
-def test_absolute_certificate_file_stays(tmp_path: Path) -> None:
-    local = tmp_path / "local.yaml"
-    local.write_text(f"cert:\n  file: {tmp_path / 'broker.crt'}\n", encoding="utf-8")
-    assert settings.from_config(settings.load(local_path=local)).cert_file == tmp_path / "broker.crt"
 
 
 def test_local_file_replaces_values(tmp_path: Path) -> None:
@@ -100,7 +93,7 @@ def test_local_file_can_change_each_value_of_the_two_agents(tmp_path: Path) -> N
     local.write_text("agents:\n  opencode:\n    enabled: true\n    url: http://127.0.0.1:9\n    container: oc\n"
                      "  claude:\n    enabled: false\n    provider: opencode\n", encoding="utf-8")
     claude, opencode = settings.from_config(settings.load(local_path=local)).agents
-    assert claude == AgentSettings("claude", "opencode", "http://127.0.0.1:38444", "gustav_claude_server", enabled=False)
+    assert claude == AgentSettings("claude", "opencode", "http://gustav_claude_server:38444", "gustav_claude_server", enabled=False)
     assert opencode == AgentSettings("opencode", "opencode", "http://127.0.0.1:9", "oc", enabled=True,
                                      workspace_root="/home/opencode/workspace")
 

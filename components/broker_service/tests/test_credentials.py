@@ -20,10 +20,11 @@ credentials:
   vault: {CREDENTIALS.vault}
   socket: {CREDENTIALS.socket}
   secrets:
-    tls_private_key: {{system: "Example TLS 01"}}
     api_username: {{system: "Example API 01"}}
     api_password: {{system: "Example API 01"}}
     opencode_password: {{system: "Example OpenCode 01"}}
+    claude_username: {{system: "Example Claude 01"}}
+    claude_password: {{system: "Example Claude 01"}}
 docker:
   hostops: /run/example/hostops.sock
 """

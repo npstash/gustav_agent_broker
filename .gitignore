@@ -15,9 +15,6 @@ build/
 # Atomic-write leftovers
 *.tmp
 
-# The certificate of a host: it is in the deployment project of the host, not here
-components/broker_service/tls/
-
 # Python bytecode
 __pycache__/
 *.pyc

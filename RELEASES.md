@@ -1,5 +1,19 @@
 # Releases
 
+## gustav-agent-broker-service 0.1.3 — 2026-12-21 — d02e49e6054f
+
+### Functional changes
+- The broker serves HTTP with no TLS. The certificate, the TLS key and the command `run.sh cert` are removed. The configuration has no key `cert.file` and no secret `tls_private_key`.
+- The container is in the Docker network `gustav` and has no host network. It publishes no port.
+- The default URLs of the agents name their containers: `http://gustav_claude_server:38444` and `http://opencode:4096`.
+- The broker logs in to the agent `claude` with HTTP basic authentication. The new secrets `claude_username` and `claude_password` give the login.
+
+## gustav-agent-broker-client 0.1.2 — 2026-12-21 — d02e49e6054f
+
+### Functional changes
+- The broker client connects with HTTP. It has no parameter `cert_file`, no error `BrokerTlsError` and no function `client_context`.
+- The verified fake of the broker runs with HTTP. The package `testing` has no `make_tls_files` and no `TlsFiles`, and the wheel has no extra `testing`. `run_broker_contract` has no parameter `cert_file`.
+
 ## gustav-agent-broker-service 0.1.2 — 2026-12-19 — 3ce023ded5f6
 
 ### Functional changes

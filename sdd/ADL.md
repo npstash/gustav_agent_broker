@@ -144,3 +144,7 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261214-28 Nestor 6f2150d8f127 Provider opencode: a list of more than PAGE_COUNT_MAX (100) pages of sessions of OpenCode gives 503 agent_unavailable; this confirms 20261214-20
 - 20261214-29 Nestor 6f2150d8f127 Provider opencode: the provider checks only folder names and does not detect a symbolic link at the level of the user root or of the workspace; this gap is accepted until each user has an own container
 - 20261214-30 Nestor 6f2150d8f127 An agent can refuse a select, a new session with an existing chat and the deletion of a chat with 409 chat_in_use also for a chat that is listed with session null while another session still holds it
+- 20261221-01 Nestor d02e49e6054f The broker serves HTTP with no TLS inside the Docker network gustav; the certificate, the TLS key and certtool are removed completely
+- 20261221-02 Nestor d02e49e6054f The container of the broker joins the Docker network gustav and has no host network; it publishes no port
+- 20261221-03 Nestor d02e49e6054f The default configuration addresses the agents by container name: http://gustav_claude_server:38444 and http://opencode:4096
+- 20261221-04 Nestor d02e49e6054f The broker logs in to the agent claude with HTTP basic authentication; the login comes from the vault of the broker

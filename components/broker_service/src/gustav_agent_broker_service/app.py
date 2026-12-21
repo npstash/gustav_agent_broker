@@ -1,21 +1,21 @@
 """Start and stop the broker service.
 
-``main`` reads the configuration, makes the credential store of maya-auth, preloads each configured secret, makes
-the TLS context and runs the broker until SIGTERM or SIGINT. The broker keeps no state on disk.
+``main`` reads the configuration, makes the credential store of maya-auth, preloads each configured secret and
+runs the broker until SIGTERM or SIGINT. The broker keeps no state on disk.
 """
 from __future__ import annotations
 
 import asyncio
 import signal
-import ssl
 
 from aiohttp import web
 from maya_auth import CredentialStore, CredentialStoreError, CredentialStoreFactory
 
 from . import config as cfg
-from . import hostops, logs, router, settings, tls
+from . import hostops, logs, router, settings
 from .api import Api
 from .language import TextLanguages, detector
+from .provider import BasicLogin
 from .proxy import EventProxy
 from .settings import Credentials, SecretName, Settings
 from .version import version
@@ -41,20 +41,21 @@ def read_secret(store: CredentialStore, creds: Credentials, name: SecretName) ->
 class Broker:
     """The broker service: the API, the router, the event proxy and the container control through hostops.
 
-    ``store`` gives the API login and the OpenCode password of ``conf.credentials``. ``ssl_context`` holds the
-    certificate and the key. ``docker`` replaces the container control on HOSTOPS_SOCKET, e.g. with a fake client.
+    ``store`` gives the API login, the OpenCode password and the login at the Claude server of ``conf.credentials``.
+    ``docker`` replaces the container control on HOSTOPS_SOCKET, e.g. with a fake client.
     """
 
-    def __init__(self, conf: Settings, store: CredentialStore, ssl_context: ssl.SSLContext,
-                 docker: hostops.HostopsEngine | None = None):
+    def __init__(self, conf: Settings, store: CredentialStore, docker: hostops.HostopsEngine | None = None):
         self.settings = conf
-        self.ssl_context = ssl_context
         if docker is None:
             docker = hostops.on_socket(socket_path=conf.hostops_socket, inspect_timeout=conf.docker_inspect_timeout,
                                        control_timeout=conf.docker_control_timeout)
         self.docker = docker
         creds = conf.credentials
-        self.router = router.build(conf, router.factories(read_secret(store, creds, SecretName.OPENCODE_PASSWORD)))
+        claude_login = BasicLogin(username=read_secret(store, creds, SecretName.CLAUDE_USERNAME),
+                                  password=read_secret(store, creds, SecretName.CLAUDE_PASSWORD))
+        self.router = router.build(conf, router.factories(read_secret(store, creds, SecretName.OPENCODE_PASSWORD),
+                                                          claude_login))
         languages = TextLanguages(detector(conf.languages, conf.language_threshold), conf.languages[0],
                                    conf.language_min_words)
         self.proxy = EventProxy(self.router, self.docker, heartbeat=conf.heartbeat_interval,
@@ -66,7 +67,7 @@ class Broker:
         self.port: int | None = None
 
     async def start(self, host: str | None = None, port: int | None = None) -> int:
-        """Open the providers, the upstream streams and the HTTPS port on each address. Give the port."""
+        """Open the providers, the upstream streams and the HTTP port on each address. Give the port."""
         for entry in self.router.entries:
             await entry.provider.open()
         app = self.api.app()
@@ -78,7 +79,7 @@ class Broker:
         hosts = (host,) if host is not None else self.settings.hosts
         listen_port = port if port is not None else self.settings.port
         for address in hosts:
-            await web.TCPSite(runner, address, listen_port, ssl_context=self.ssl_context).start()
+            await web.TCPSite(runner, address, listen_port).start()
             # Port 0: the first address gets a free port, and the other addresses use the same port.
             listen_port = int(runner.addresses[0][1])
         self.port = listen_port
@@ -125,10 +126,8 @@ def main() -> int:
         logs.setup(values.log_level)
         store = CredentialStoreFactory.default(socket=values.credentials.socket)
         preload(store, values.credentials)
-        key_pem = read_secret(store, values.credentials, SecretName.TLS_PRIVATE_KEY)
-        context = tls.server_context(values.cert_file, key_pem, settings.TLS_SCRATCH)
-        broker = Broker(values, store, context)
-    except (cfg.ConfigError, CredentialStoreError, OSError, ssl.SSLError) as exc:
+        broker = Broker(values, store)
+    except (cfg.ConfigError, CredentialStoreError, OSError) as exc:
         log.error("Start failed: %s", exc)
         return 1
     try:

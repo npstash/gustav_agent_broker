@@ -10,7 +10,7 @@ from . import logs
 from .config import ConfigError
 from .agent_api import AgentApiProvider
 from .opencode import OpencodeProvider
-from .provider import AgentProvider
+from .provider import AgentProvider, BasicLogin
 from .settings import AgentSettings, Settings
 
 log = logs.get("router")
@@ -18,12 +18,15 @@ log = logs.get("router")
 type ProviderFactory = Callable[[AgentSettings, Settings], AgentProvider]
 
 
-def _agent_api(agent: AgentSettings, settings: Settings) -> AgentProvider:
-    return AgentApiProvider(agent.name, agent.url, settings.agent_request_timeout)
+def factories(opencode_password: str | None = None,
+              claude_login: BasicLogin | None = None) -> dict[Provider, ProviderFactory]:
+    """The factories of the providers. The provider opencode needs the password of OpenCode.
 
+    The provider agent_api sends ``claude_login`` with each request, if it is given.
+    """
+    def _agent_api(agent: AgentSettings, settings: Settings) -> AgentProvider:
+        return AgentApiProvider(agent.name, agent.url, settings.agent_request_timeout, login=claude_login)
 
-def factories(opencode_password: str | None = None) -> dict[Provider, ProviderFactory]:
-    """The factories of the providers. The provider opencode needs the password of OpenCode."""
     made: dict[Provider, ProviderFactory] = {Provider.AGENT_API: _agent_api}
     if opencode_password is not None:
         password = opencode_password
