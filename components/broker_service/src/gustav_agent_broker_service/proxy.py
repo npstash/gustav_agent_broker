@@ -18,7 +18,7 @@ from gustav_agent_broker_client.messages import MessageError
 
 from . import logs
 from .docker import ContainerEvent
-from .errors import AgentError, AgentUnavailableError, DockerUnavailableError
+from .errors import AgentError, AgentLoginRefusedError, AgentUnavailableError, DockerUnavailableError
 from .hostops import HostopsEngine
 from .language import TextLanguages
 from .provider import UpstreamStream
@@ -139,6 +139,10 @@ class EventProxy:
         while True:
             try:
                 upstream = await entry.provider.open_agent_stream()
+            except AgentLoginRefusedError as exc:
+                if self.reachable.get(entry.name) is not False:
+                    log.warning("%s: the agent stream did not open: %s", entry.name, exc)
+                self._set_reachable(entry.name, False)
             except (AgentError, AgentUnavailableError) as exc:
                 log.debug("%s: the agent stream did not open: %s", entry.name, exc)
                 self._set_reachable(entry.name, False)

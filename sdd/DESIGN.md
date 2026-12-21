@@ -135,7 +135,7 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 | `GET /agents/{agent}/sessions/{id}/events` | Session stream (SSE). See "Streams". |
 | `POST /agents/{agent}/sessions/{id}/commands` | Body `CommandRequest`. Starts a command. A text that starts with `/` is a slash command of the agent. The agent replies to a slash command that it does not know with a text that says so. Answer `202` `CommandAccepted`: `accepted`, or `duplicate` for the ID of the last command of the session (runs nothing). `409` `busy` in the state `working`. In the state `stopped`, the agent tries the session again before it runs the command ("Failures"). |
 | `POST /agents/{agent}/sessions/{id}/interrupt` | Stops the command that runs. The session stream gets `notice` `command_dropped` for it, then `state` `idle`. With no command that runs: no action and no start of resources. Answer `SessionResult` with the current state. |
-| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), or `503` `agent_unavailable`. `503` `agent_unavailable` comes when the broker cannot reach the agent or hostops, when hostops gives an error, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
+| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), or `503` `agent_unavailable`. `503` `agent_unavailable` comes when the broker cannot reach the agent or hostops, when the agent refuses the login of the broker (`401`), when hostops gives an error, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
 
 **Sessions and chats.** A session is the work of one client and one user with one agent. A chat is a stored chat of one user in one workspace.
 
@@ -599,7 +599,7 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 | --- | --- | --- | --- |
 | API login | `username` and `password` | `GUSTAV_AGENT_BROKER_API_USERNAME`, `GUSTAV_AGENT_BROKER_API_PASSWORD` | Broker service |
 | OpenCode password | `password` | `GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD` | Provider `opencode` |
-| Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Provider `agent_api`: HTTP basic authentication in each request to the agent |
+| Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Only the agent `claude` (provider `agent_api`) gets it: HTTP basic authentication in each request to the agent. A `401` of the agent gives `503` `agent_unavailable` and a WARNING in the log |
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.

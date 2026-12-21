@@ -18,7 +18,7 @@ from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 from gustav_agent_broker_client.messages import MessageError
 
 from . import logs
-from .errors import AgentError, AgentUnavailableError
+from .errors import AgentError, AgentLoginRefusedError, AgentUnavailableError
 from .provider import AgentProvider, BasicLogin, Event, UpstreamStream
 
 log = logs.get("provider")
@@ -152,6 +152,8 @@ class AgentApiProvider(AgentProvider):
         answer = _decode(raw)
         if status in PASSED_STATUSES:
             raise AgentError(status, _error_body(status, answer, raw))
+        if status == 401:
+            raise AgentLoginRefusedError(f"{where}: the agent refused the login of the broker (401)")
         if status not in ok:
             raise AgentUnavailableError(f"{where}: the agent answered {status}")
         return answer
@@ -263,6 +265,8 @@ class AgentApiProvider(AgentProvider):
             response.close()
         if response.status in PASSED_STATUSES:
             raise AgentError(response.status, _error_body(response.status, _decode(raw), raw))
+        if response.status == 401:
+            raise AgentLoginRefusedError(f"{where}: the agent refused the login of the broker (401)")
         raise AgentUnavailableError(f"{where}: the agent answered {response.status}")
 
     async def open_session_stream(self, session_id: str) -> UpstreamStream:

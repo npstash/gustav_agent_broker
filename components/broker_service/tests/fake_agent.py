@@ -56,6 +56,8 @@ class FakeAgent:
     requests: list[tuple[str, str]] = field(default_factory=list)
     # The header Authorization of each request, None for a request without it.
     authorizations: list[str | None] = field(default_factory=list)
+    # The header Authorization that the agent accepts. None: the agent accepts each request.
+    expected_authorization: str | None = None
     # A forced raw answer for the next request that is not a stream: (status, body).
     raw_next: tuple[int, bytes] | None = None
     # The headers of the forced raw answer, e.g. ``Location``.
@@ -193,6 +195,8 @@ class FakeAgent:
     async def _middleware(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         self.requests.append((request.method, request.path_qs))
         self.authorizations.append(request.headers.get("Authorization"))
+        if self.expected_authorization is not None and request.headers.get("Authorization") != self.expected_authorization:
+            return web.json_response({"error": "unauthorized", "message": "give the login of the agent API"}, status=401)
         if self.raw_next is not None and not request.path.endswith("/events"):
             status, raw = self.raw_next
             self.raw_next = None

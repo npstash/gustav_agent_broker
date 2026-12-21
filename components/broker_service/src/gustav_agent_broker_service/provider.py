@@ -12,7 +12,7 @@ from __future__ import annotations
 import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
@@ -24,7 +24,7 @@ type Event = tuple[str, JsonObject]
 class BasicLogin:
     """The login of the broker at an agent: HTTP basic authentication."""
     username: str
-    password: str
+    password: str = field(repr=False)
 
     def header(self) -> str:
         """The value of the header ``Authorization``."""

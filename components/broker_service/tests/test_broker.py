@@ -25,7 +25,9 @@ from rig import (CLAUDE_AUTHORIZATION, CONTAINER, BrokerEvents, Rig, engine, nex
 import gustav_agent_broker_client as abc_
 from gustav_agent_broker_client.jsontypes import JsonObject
 from gustav_agent_broker_service.app import Broker
-from gustav_agent_broker_service.provider import Event, UpstreamStream
+from gustav_agent_broker_service.agent_api import AgentApiProvider
+from gustav_agent_broker_service.errors import AgentLoginRefusedError
+from gustav_agent_broker_service.provider import BasicLogin, Event, UpstreamStream
 from gustav_agent_broker_service.streams import ClientStream
 
 
@@ -736,6 +738,28 @@ def test_broker_sends_its_login_to_the_agent(in_tmp: Path, store: CredentialStor
         assert any(path.endswith("/events") for _, path in rig.agent.requests)
         assert rig.agent.authorizations and set(rig.agent.authorizations) == {CLAUDE_AUTHORIZATION}
     run(test, in_tmp, store)
+
+
+def test_agent_that_refuses_the_login_gives_the_login_error() -> None:
+    """An agent that answers 401 to a call or to a stream gives AgentLoginRefusedError: the answer is 503."""
+    async def main() -> None:
+        agent = FakeAgent(expected_authorization=CLAUDE_AUTHORIZATION)
+        await agent.start()
+        provider = AgentApiProvider(agent="claude", url=agent.url, request_timeout=5.0,
+                                    login=BasicLogin(username="claude-user", password="wrong"))
+        try:
+            with pytest.raises(AgentLoginRefusedError, match="refused the login"):
+                await provider.status()
+            with pytest.raises(AgentLoginRefusedError, match="refused the login"):
+                await provider.open_agent_stream()
+        finally:
+            await provider.close()
+            await agent.stop()
+    asyncio.run(main())
+
+
+def test_login_repr_has_no_password() -> None:
+    assert "secret-value" not in repr(BasicLogin(username="u", password="secret-value"))
 
 
 def test_stop_closes_each_stream_and_leaves_no_task(in_tmp: Path, store: CredentialStore) -> None:

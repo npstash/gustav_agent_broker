@@ -23,6 +23,10 @@ class AgentUnavailableError(Exception):
     """The broker cannot reach the agent, or the answer of the agent is not correct. The answer is ``503``."""
 
 
+class AgentLoginRefusedError(AgentUnavailableError):
+    """The agent answered ``401``: it refused the login of the broker. The answer is ``503``."""
+
+
 class DockerError(Exception):
     """A call of the container control failed."""
 
