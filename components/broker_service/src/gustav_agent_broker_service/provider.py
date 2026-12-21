@@ -9,13 +9,26 @@ Errors: AgentError for an answer that passes to the client unchanged (``400``, `
 """
 from __future__ import annotations
 
+import base64
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 
 from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 # One event of a stream: the SSE event type and the checked body.
 type Event = tuple[str, JsonObject]
+
+
+@dataclass(frozen=True)
+class BasicLogin:
+    """The login of the broker at an agent: HTTP basic authentication."""
+    username: str
+    password: str = field(repr=False)
+
+    def header(self) -> str:
+        """The value of the header ``Authorization``."""
+        return "Basic " + base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
 
 
 class UpstreamStream(ABC):

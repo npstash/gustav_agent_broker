@@ -22,10 +22,6 @@ class BrokerUnreachableError(BrokerError):
     """The broker did not answer: no connection, a timeout, or a connection that broke."""
 
 
-class BrokerTlsError(BrokerUnreachableError):
-    """The TLS connection failed, e.g. the certificate or the host name is not correct."""
-
-
 class StreamTimeoutError(BrokerUnreachableError):
     """A stream gave no data for HEARTBEAT_TIMEOUT."""
 

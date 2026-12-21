@@ -4,18 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gustav-agent-broker-client"
-version = "0.1.1"
+version = "0.1.2"
 description = "The client library, the message schema, the contract suites and the verified fake of the Agent Broker."
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp==3.14.4",
     "jsonschema==4.26.0",
-]
-
-[project.optional-dependencies]
-# The verified fake of the broker API (gustav_agent_broker_client.testing) makes its key pair with cryptography.
-testing = [
-    "cryptography==50.0.2",
 ]
 
 [tool.setuptools.packages.find]

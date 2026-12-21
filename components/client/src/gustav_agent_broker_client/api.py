@@ -78,8 +78,7 @@ class SessionClient(ABC):
 
         An event that breaks the schema is an InvalidEvent; the stream continues. The iterator
         ends after ``close()``. It raises SessionGoneError if the broker answers ``404``.
-        It raises UnauthorizedError for a ``401`` and BrokerTlsError for a TLS verification
-        failure. After these errors, the client does not connect again.
+        It raises UnauthorizedError for a ``401``. After this error, the client does not connect again.
 
         Only one caller at a time reads the events. If the caller does not read, the client
         stops reading the stream when its queue is full.
@@ -151,8 +150,7 @@ class BrokerClient(ABC):
     def events(self) -> AsyncIterator[BrokerEvent | InvalidEvent]:
         """Give each event of the broker stream. The iterator ends after ``close()``.
 
-        It raises UnauthorizedError for a ``401`` and BrokerTlsError for a TLS verification
-        failure. After these errors, the client does not connect again.
+        It raises UnauthorizedError for a ``401``. After this error, the client does not connect again.
         """
 
     @abstractmethod

@@ -1,5 +1,4 @@
-"""The broker service end to end: the real broker with TLS, driven
-by the real client library, against a fake agent and the fake hostops client.
+"""The broker service end to end: the real broker, driven by the real client library, against a fake agent and the fake hostops client.
 """
 from __future__ import annotations
 
@@ -20,15 +19,16 @@ from aiohttp.test_utils import make_mocked_request
 from fake_agent import OWN_NAME, FakeAgent
 from maya_auth import CredentialStore
 from docker_host import DockerHost
-from rig import (CONTAINER, BrokerEvents, Rig, engine, make_tls, next_item, pending_tasks, run, settings_for,
+from rig import (CLAUDE_AUTHORIZATION, CONTAINER, BrokerEvents, Rig, engine, next_item, pending_tasks, run, settings_for,
                  until)
 
 import gustav_agent_broker_client as abc_
 from gustav_agent_broker_client.jsontypes import JsonObject
 from gustav_agent_broker_service.app import Broker
-from gustav_agent_broker_service.provider import Event, UpstreamStream
+from gustav_agent_broker_service.agent_api import AgentApiProvider
+from gustav_agent_broker_service.errors import AgentLoginRefusedError
+from gustav_agent_broker_service.provider import BasicLogin, Event, UpstreamStream
 from gustav_agent_broker_service.streams import ClientStream
-from gustav_agent_broker_service.tls import server_context
 
 
 @pytest.fixture
@@ -674,7 +674,7 @@ def test_client_that_goes_away_closes_the_upstream_stream(in_tmp: Path, store: C
 def test_heartbeat_lines_on_an_idle_stream(in_tmp: Path, store: CredentialStore) -> None:
     async def test(rig: Rig) -> None:
         session_id = rig.agent.add_session()
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=rig.ssl_context())) as http:
+        async with aiohttp.ClientSession() as http:
             for path in (f"/agents/claude/sessions/{session_id}/events", "/events"):
                 async with http.get(rig.url + path, headers={"Authorization": rig.auth_header()}) as response:
                     assert response.status == 200
@@ -699,8 +699,7 @@ def test_full_send_queue_closes_the_stream(in_tmp: Path, store: CredentialStore,
     async def test(rig: Rig) -> None:
         session_id = rig.agent.add_session()
         path = f"/agents/claude/sessions/{session_id}/events" if stream == "session" else "/events"
-        reader, writer = await asyncio.open_connection("127.0.0.1", rig.broker.port, ssl=rig.ssl_context(),
-                                                       server_hostname="127.0.0.1", limit=1024)
+        reader, writer = await asyncio.open_connection("127.0.0.1", rig.broker.port, limit=1024)
         # The client sends the request and then reads nothing.
         writer.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {rig.auth_header()}\r\n\r\n".encode())
         await writer.drain()
@@ -728,6 +727,41 @@ def test_full_send_queue_closes_the_stream(in_tmp: Path, store: CredentialStore,
 
 # --- Start and stop --------------------------------------------------------------------------
 
+def test_broker_sends_its_login_to_the_agent(in_tmp: Path, store: CredentialStore) -> None:
+    """Each request of the broker to the agent claude, also each stream, has the login of the broker."""
+    async def test(rig: Rig) -> None:
+        session_id = rig.agent.add_session()
+        async with rig.client() as bc:
+            sc = bc.session("claude", session_id)
+            assert isinstance(await next_item(sc.events()), abc_.StateEvent)
+            await bc.list_agents()
+        assert any(path.endswith("/events") for _, path in rig.agent.requests)
+        assert rig.agent.authorizations and set(rig.agent.authorizations) == {CLAUDE_AUTHORIZATION}
+    run(test, in_tmp, store)
+
+
+def test_agent_that_refuses_the_login_gives_the_login_error() -> None:
+    """An agent that answers 401 to a call or to a stream gives AgentLoginRefusedError: the answer is 503."""
+    async def main() -> None:
+        agent = FakeAgent(expected_authorization=CLAUDE_AUTHORIZATION)
+        await agent.start()
+        provider = AgentApiProvider(agent="claude", url=agent.url, request_timeout=5.0,
+                                    login=BasicLogin(username="claude-user", password="wrong"))
+        try:
+            with pytest.raises(AgentLoginRefusedError, match="refused the login"):
+                await provider.status()
+            with pytest.raises(AgentLoginRefusedError, match="refused the login"):
+                await provider.open_agent_stream()
+        finally:
+            await provider.close()
+            await agent.stop()
+    asyncio.run(main())
+
+
+def test_login_repr_has_no_password() -> None:
+    assert "secret-value" not in repr(BasicLogin(username="u", password="secret-value"))
+
+
 def test_stop_closes_each_stream_and_leaves_no_task(in_tmp: Path, store: CredentialStore) -> None:
     async def test(rig: Rig) -> None:
         session_id = rig.agent.add_session()
@@ -746,11 +780,10 @@ def test_stop_closes_each_stream_and_leaves_no_task(in_tmp: Path, store: Credent
 
 def test_broker_listens_on_each_address(in_tmp: Path, store: CredentialStore) -> None:
     async def main() -> None:
-        tls = make_tls(in_tmp / "tls")
         agent = FakeAgent()
         await agent.start()
-        conf = dataclasses.replace(settings_for(agent, tls), hosts=("127.0.0.1", "127.0.0.2"))
-        broker = Broker(conf, store, server_context(tls.cert, tls.key_pem, in_tmp), docker=engine(host=DockerHost()))
+        conf = dataclasses.replace(settings_for(agent), hosts=("127.0.0.1", "127.0.0.2"))
+        broker = Broker(conf, store, docker=engine(host=DockerHost()))
         port = await broker.start()
         try:
             for address in ("127.0.0.1", "127.0.0.2"):
@@ -767,11 +800,9 @@ def test_broker_listens_on_each_address(in_tmp: Path, store: CredentialStore) ->
 
 def test_sigterm_stops_the_broker(in_tmp: Path, store: CredentialStore) -> None:
     async def main() -> None:
-        tls = make_tls(in_tmp / "tls")
         agent = FakeAgent()
         await agent.start()
-        broker = Broker(settings_for(agent, tls), store, server_context(tls.cert, tls.key_pem, in_tmp),
-                        docker=engine(host=DockerHost()))
+        broker = Broker(settings_for(agent), store, docker=engine(host=DockerHost()))
         task = asyncio.create_task(broker.run())
         await until(lambda: broker.port is not None and agent.open_agent_streams == 1)
         os.kill(os.getpid(), signal.SIGTERM)

@@ -1,4 +1,4 @@
-"""The HTTPS API of the broker.
+"""The HTTP API of the broker.
 
 Each request needs HTTP basic authentication. The broker checks each request body and
 each answer against the schema. An error gives an ``ErrorResponse``.

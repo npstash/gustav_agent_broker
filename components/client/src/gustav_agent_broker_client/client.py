@@ -1,4 +1,4 @@
-"""The broker client and the session client over HTTPS.
+"""The broker client and the session client over HTTP.
 
 The library does not read a vault. The caller gives the login.
 """
@@ -8,14 +8,13 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
-from pathlib import Path
 from urllib.parse import quote
 
 import aiohttp
 
 from . import messages, models
 from .api import BrokerClient, SessionClient
-from .errors import (BrokerError, BrokerTlsError, BrokerUnreachableError, ClientClosedError, InvalidAnswerError,
+from .errors import (BrokerError, BrokerUnreachableError, ClientClosedError, InvalidAnswerError,
                      error_for)
 from .jsontypes import JsonObject, JsonValue
 from .messages import MessageError
@@ -23,7 +22,6 @@ from .models import (AgentInfo, AgentResult, BrokerEvent, Chat, ChatChoice, Comm
                      ConfigSetResult, ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent,
                      SessionResult, ToolPolicy)
 from .stream import ConnectionListener, ConnectionState, EventStream
-from .tls import client_context
 
 HEARTBEAT_TIMEOUT_S = 45.0     # HEARTBEAT_TIMEOUT
 RECONNECT_INTERVAL_S = 5.0     # RECONNECT_INTERVAL
@@ -40,14 +38,12 @@ def _part(value: str) -> str:
 class HttpBrokerClient(BrokerClient):
     """The broker client.
 
-    ``url`` is the URL of the broker, e.g. ``https://broker.example:38443``. ``username`` and
-    ``password`` are the login of the broker. ``cert_file`` is the certificate of the broker
-    (the trust anchor). Make the object in a running event loop or outside of one; the
+    ``url`` is the URL of the broker, e.g. ``http://gustav_agent_broker:38443``. ``username`` and
+    ``password`` are the login of the broker. Make the object in a running event loop or outside of one; the
     connections open at the first call.
     """
 
     def __init__(self, url: str, username: str, password: str, client_id: str, *,
-                 cert_file: Path | str,
                  heartbeat_timeout: float = HEARTBEAT_TIMEOUT_S,
                  reconnect_interval: float = RECONNECT_INTERVAL_S,
                  request_timeout: float = REQUEST_TIMEOUT_S,
@@ -58,7 +54,6 @@ class HttpBrokerClient(BrokerClient):
         self.url = url.rstrip("/")
         self._client_id = client_id
         self._auth_header = aiohttp.encode_basic_auth(username, password)
-        self._ssl = client_context(cert_file)
         self.heartbeat_timeout = heartbeat_timeout
         self.reconnect_interval = reconnect_interval
         self.request_timeout = request_timeout
@@ -77,7 +72,7 @@ class HttpBrokerClient(BrokerClient):
             raise ClientClosedError("the broker client is closed")
         if self._http_session is None:
             self._http_session = aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(ssl=self._ssl), headers={"Authorization": self._auth_header})
+                headers={"Authorization": self._auth_header})
         return self._http_session
 
     def make_stream[T](self, path: str, parse: Callable[[str, str], T], *, gone_on_404: bool,
@@ -106,8 +101,6 @@ class HttpBrokerClient(BrokerClient):
                 text = await response.text()
         except TimeoutError:
             raise BrokerUnreachableError(f"{method} {path}: no answer in {limit} s") from None
-        except aiohttp.ClientSSLError as exc:
-            raise BrokerTlsError(f"{method} {path}: TLS failed: {exc}") from exc
         except (aiohttp.ClientError, OSError) as exc:
             raise BrokerUnreachableError(f"{method} {path}: the broker is not reachable: {exc}") from exc
         except UnicodeDecodeError as exc:

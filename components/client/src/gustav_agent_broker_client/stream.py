@@ -4,8 +4,8 @@ A background task reads the stream and puts each typed event into a queue. The c
 reads the queue with ``items()``. Each received byte counts as data, also a comment line.
 With no data for HEARTBEAT_TIMEOUT, the task closes the connection. After a closed or
 failed stream, the task waits RECONNECT_INTERVAL and connects again, until ``close()``.
-The task does not connect again after a ``404`` of a session stream, a ``401`` or a TLS
-verification failure. Then ``items()`` raises the error.
+The task does not connect again after a ``404`` of a session stream or a ``401``.
+Then ``items()`` raises the error.
 
 The queue holds STREAM_QUEUE_LIMIT events that the caller did not read.
 At this limit, the task drops the connection. It keeps the events in the queue, and also the
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import aiohttp
 
 from . import sse
-from .errors import (BrokerError, BrokerTlsError, BrokerUnreachableError, SessionGoneError,
+from .errors import (BrokerError, BrokerUnreachableError, SessionGoneError,
                      StreamQueueFullError, StreamTimeoutError, UnauthorizedError, error_for)
 from .jsontypes import JsonValue
 from .messages import MessageError
@@ -45,7 +45,7 @@ class ConnectionState(enum.StrEnum):
     CONNECTED = "connected"         # the broker accepted the stream
     RECONNECTING = "reconnecting"   # the stream closed or failed; the client waits and connects again
     GONE = "gone"                   # 404 for a session stream; the client does not connect again
-    FAILED = "failed"               # 401 or a TLS verification failure; the client does not connect again
+    FAILED = "failed"               # 401; the client does not connect again
     CLOSED = "closed"               # the caller closed the client
 
 
@@ -60,9 +60,7 @@ class _End:
 
 def _no_retry(error: BrokerError) -> bool:
     """True for an error that a new try to connect cannot repair."""
-    if isinstance(error, (SessionGoneError, UnauthorizedError)):
-        return True
-    return isinstance(error, BrokerTlsError) and isinstance(error.__cause__, aiohttp.ClientConnectorCertificateError)
+    return isinstance(error, (SessionGoneError, UnauthorizedError))
 
 
 class EventStream[T]:
@@ -70,7 +68,7 @@ class EventStream[T]:
 
     ``parse(event, data)`` makes the typed event. A MessageError from it gives an InvalidEvent.
     With ``gone_on_404``, a ``404`` ends the stream with SessionGoneError.
-    A ``401`` ends the stream with UnauthorizedError. A TLS verification failure ends it with BrokerTlsError.
+    A ``401`` ends the stream with UnauthorizedError.
     Only one caller at a time reads ``items()``. With two callers, each event goes to one of them.
     """
 
@@ -203,8 +201,6 @@ class EventStream[T]:
                             f"{self._queue.qsize()} events are not read; the client drops the connection")
         except TimeoutError:
             raise BrokerUnreachableError(f"no answer in {self.request_timeout} s") from None
-        except aiohttp.ClientSSLError as exc:
-            raise BrokerTlsError(f"TLS failed: {exc}") from exc
         except (aiohttp.ClientError, OSError) as exc:
             raise BrokerUnreachableError(f"the stream failed: {exc}") from exc
 

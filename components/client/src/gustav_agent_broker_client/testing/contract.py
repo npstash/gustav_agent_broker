@@ -13,13 +13,11 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from pathlib import Path
 
 import aiohttp
 
 from .. import messages
 from ..jsontypes import JsonObject, JsonValue
-from ..tls import client_context
 
 type BrokerCase = Callable[["BrokerUnderTest"], Awaitable[None]]
 
@@ -597,7 +595,7 @@ BROKER_CASES: dict[str, BrokerCase] = {
 }
 
 
-async def run_broker_contract(base_url: str, *, username: str, password: str, cert_file: Path, agent: str,
+async def run_broker_contract(base_url: str, *, username: str, password: str, agent: str,
                               workspace: str = "contract", user: str = "contract",
                               other_user: str = "contract-other", skip: Collection[str] = ()) -> dict[str, str]:
     """Run each case against the broker at ``base_url``. Give the failed cases: name -> reason.
@@ -606,8 +604,7 @@ async def run_broker_contract(base_url: str, *, username: str, password: str, ce
     make a new chat for ``/clear``.
     """
     failed: dict[str, str] = {}
-    connector = aiohttp.TCPConnector(ssl=client_context(cert_file))
-    async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=30)) as http:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
         broker = BrokerUnderTest(http=http, base_url=base_url.rstrip("/"), username=username, password=password,
                                  agent=agent, workspace=workspace, user=user, other_user=other_user)
         for name, case in BROKER_CASES.items():

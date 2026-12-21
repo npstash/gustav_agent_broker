@@ -6,13 +6,16 @@
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
 # A host mounts /run/gustav read-only with compose.override.yaml: the sockets of the host operation service hostops
 # and of the credential daemon. The container has no Docker socket.
+# The container is in the Docker network gustav. The clients and the agents reach each other there by container name.
+# The broker publishes no port: the clients are containers in the same network.
 name: gustav_agent_broker
 
 services:
   broker:
     container_name: gustav_agent_broker
     image: ghcr.io/npstash/gustav_agent_broker:<version>
-    network_mode: host
+    networks:
+      - gustav
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
@@ -26,15 +29,19 @@ services:
         required: false
     environment:
       HOME: /home/gustav_agent_broker
-    # HOME also holds the scratch folder of the TLS key.
     tmpfs:
       - /home/gustav_agent_broker:uid=${HOST_UID},gid=${HOST_GID},mode=0700
       - /tmp:uid=${HOST_UID},gid=${HOST_GID},mode=0700
     volumes:
-      # The configuration: the optional local.yaml, and server.crt.
+      # The configuration: the optional local.yaml.
       - type: bind
         source: ${HOST_CONFIG_HOME:?run prepare.sh}/gustav_agent_broker
         target: /home/gustav_agent_broker/.config/gustav_agent_broker
         read_only: true
         bind:
           create_host_path: false
+
+# The network of the gustav services. The first project that starts makes it; the others use it.
+networks:
+  gustav:
+    name: gustav

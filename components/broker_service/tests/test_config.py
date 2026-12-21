@@ -10,8 +10,8 @@ SAMPLE = """\
 # top comment
 streams:
   heartbeat_interval_s: 15   # idle time
-cert:
-  names: [a, b]
+language:
+  languages: [a, b]
 """
 
 
@@ -20,7 +20,7 @@ def test_config_get_set_keeps_comments(tmp_path: Path) -> None:
     path.write_text(SAMPLE, encoding="utf-8")
     conf = cfg.ConfigFile(path)
     assert conf.get_int("streams.heartbeat_interval_s") == 15
-    assert conf.get_list("cert.names") == ["a", "b"]
+    assert conf.get_list("language.languages") == ["a", "b"]
     conf.set("streams.heartbeat_interval_s", 20)
     text = path.read_text(encoding="utf-8")
     assert "# top comment" in text and "# idle time" in text and "heartbeat_interval_s: 20" in text

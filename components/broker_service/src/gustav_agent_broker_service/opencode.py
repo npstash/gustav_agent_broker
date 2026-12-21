@@ -17,7 +17,6 @@ The provider checks and makes a workspace folder with the API of OpenCode: ``GET
 from __future__ import annotations
 
 import asyncio
-import base64
 import codecs
 import json
 import shlex
@@ -38,7 +37,7 @@ from yarl import URL
 
 from . import logs
 from .errors import AgentError, AgentUnavailableError
-from .provider import AgentProvider, Event, UpstreamStream
+from .provider import AgentProvider, BasicLogin, Event, UpstreamStream
 
 log = logs.get("opencode")
 
@@ -315,7 +314,7 @@ class OpencodeProvider(AgentProvider):
                  interrupt_wait: float = INTERRUPT_WAIT_S, interrupt_poll: float = INTERRUPT_POLL_S):
         self._agent = agent
         self._url = URL(url.rstrip("/"))
-        self._auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
+        self._auth = BasicLogin(username="opencode", password=password).header()
         self._timeout = request_timeout
         self._root = workspace_root.rstrip("/") or "/"
         self._folder_wait = folder_wait

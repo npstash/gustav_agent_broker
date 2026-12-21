@@ -451,7 +451,7 @@ def secret_ref(value: JsonValue) -> None:
     """A secret reference: the system in the vault and its key, and the environment variable.
 
     The committed configuration has no system: the local file of the host adds it. Thus a reference needs
-    the key or the environment variable. certtool stops if the system is missing.
+    the key or the environment variable.
     """
     fields = ("system", "key", "env")
     if not (isinstance(value, dict) and value and set(value) <= set(fields)

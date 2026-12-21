@@ -1,4 +1,4 @@
-"""The client library against a fake broker with TLS.
+"""The client library against a fake broker.
 
 Each test runs its own event loop. The stream intervals are short, so no test sleeps long.
 """
@@ -11,7 +11,6 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
-from pathlib import Path
 
 import aiohttp
 import pytest
@@ -20,18 +19,18 @@ import gustav_agent_broker_client as abc_
 from gustav_agent_broker_client import messages, models, sse
 from gustav_agent_broker_client import stream as stream_module
 from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
-from gustav_agent_broker_client.testing import PASSWORD, USERNAME, FakeBroker, Request, TlsFiles, make_tls_files
+from gustav_agent_broker_client.testing import PASSWORD, USERNAME, FakeBroker, Request
 
 HEARTBEAT = 0.4      # only for the tests of the heartbeat timeout
 NO_TIMEOUT = 30.0    # the heartbeat timeout of each other test: a slow machine causes no reconnect
 RECONNECT = 0.2
 
 
-def run(test: Callable[[FakeBroker], Coroutine[object, object, None]], tls: TlsFiles,
+def run(test: Callable[[FakeBroker], Coroutine[object, object, None]],
         setup: Callable[[FakeBroker], None] | None = None) -> None:
     """Start the fake broker, run the test, stop the broker. Check that no task stays."""
     async def main() -> None:
-        broker = FakeBroker(tls)
+        broker = FakeBroker()
         if setup is not None:
             setup(broker)
         await broker.start()
@@ -45,29 +44,21 @@ def run(test: Callable[[FakeBroker], Coroutine[object, object, None]], tls: TlsF
 
 
 async def pending_tasks() -> list[asyncio.Task[object]]:
-    """The tasks that are not done, other than the current one. Wait at most 1 s for them to end.
-
-    A failed TLS handshake can leave an accept task of the fake server. That task is not a task of the client.
-    """
+    """The tasks that are not done, other than the current one. Wait at most 1 s for them to end."""
     current = asyncio.current_task()
     end = time.monotonic() + 1
     while True:
         pending = [t for t in asyncio.all_tasks()
-                   if t is not current and not t.done() and "_accept_connection" not in repr(t)]
+                   if t is not current and not t.done()]
         if not pending or time.monotonic() > end:
             return pending
         await asyncio.sleep(0.01)
 
 
-@pytest.fixture
-def tls(tmp_path: Path) -> TlsFiles:
-    return make_tls_files(tmp_path / "tls")
-
-
-def client(broker: FakeBroker, tls: TlsFiles, client_id: str = "client-1", password: str = PASSWORD,
+def client(broker: FakeBroker, client_id: str = "client-1", password: str = PASSWORD,
            on_connection: abc_.ConnectionListener | None = None, heartbeat: float = NO_TIMEOUT,
            request_timeout: float = 5) -> abc_.HttpBrokerClient:
-    return abc_.HttpBrokerClient(broker.url, USERNAME, password, client_id, cert_file=tls.cert,
+    return abc_.HttpBrokerClient(broker.url, USERNAME, password, client_id,
                                  heartbeat_timeout=heartbeat, reconnect_interval=RECONNECT,
                                  request_timeout=request_timeout, on_connection=on_connection)
 
@@ -100,9 +91,9 @@ def scope(session: abc_.SessionClient) -> JsonObject:
 
 # --- Operations ---------------------------------------------------------------------
 
-def test_agent_operations(tls: TlsFiles) -> None:
+def test_agent_operations() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             agents = await bc.list_agents()
             assert agents == [
                 abc_.AgentInfo("claude", abc_.Provider.AGENT_API, abc_.ContainerState.RUNNING, abc_.AgentState.OK, "1.0"),
@@ -113,12 +104,12 @@ def test_agent_operations(tls: TlsFiles) -> None:
             assert await bc.restart_agent("claude") == abc_.AgentResult("claude", abc_.ContainerState.RUNNING)
             assert [(r.method, r.path) for r in broker.requests[1:]] == [
                 ("POST", "/agents/opencode/start"), ("POST", "/agents/opencode/stop"), ("POST", "/agents/claude/restart")]
-    run(test, tls)
+    run(test)
 
 
-def test_config_operations(tls: TlsFiles) -> None:
+def test_config_operations() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             assert await bc.get_config("claude") == [
                 abc_.ConfigValue("claude.model", "opus"), abc_.ConfigValue("log.level", "INFO")]
             assert await bc.get_config_value("claude", "claude.model") == abc_.ConfigValue("claude.model", "opus")
@@ -126,12 +117,12 @@ def test_config_operations(tls: TlsFiles) -> None:
             assert result == abc_.ConfigSetResult("claude.model", "sonnet", abc_.Applied.AT_RESTART)
             assert last_request(broker).body == {"value": "sonnet"}
             assert broker.config["claude"]["claude.model"] == "sonnet"
-    run(test, tls)
+    run(test)
 
 
-def test_models_efforts_tools_and_settings(tls: TlsFiles) -> None:
+def test_models_efforts_tools_and_settings() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             models_ = await bc.list_models("claude")
             assert models_.default == "opus" and [m.id for m in models_.models] == ["opus", "sonnet"]
             efforts = await bc.list_efforts("claude")
@@ -160,13 +151,13 @@ def test_models_efforts_tools_and_settings(tls: TlsFiles) -> None:
             assert broker.instructions[spoken.session_id] == "Speak short."
             await spoken.close()
 
-    run(test, tls)
+    run(test)
 
 
-def test_session_operations(tls: TlsFiles) -> None:
+def test_session_operations() -> None:
     async def test(broker: FakeBroker) -> None:
         other = broker.add_session("claude", client="other-client")
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="new", model="opus", force=True))
             assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "new",
                                                  "force": True, "model": "opus"}
@@ -197,14 +188,14 @@ def test_session_operations(tls: TlsFiles) -> None:
             assert other not in broker.sessions
             await sc.close()
             await known.close()
-    run(test, tls)
+    run(test)
 
 
-def test_chat_operations(tls: TlsFiles) -> None:
+def test_chat_operations() -> None:
     async def test(broker: FakeBroker) -> None:
         free = broker.add_chat("claude", workspace="old")
         foreign = broker.add_chat("claude", user="user-2")
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             chats = await bc.list_chats("claude", "user-1")
             assert [c.id for c in chats] == [free] and chats[0].session is None and chats[0].workspace == "old"
             assert last_request(broker).query == {"user": "user-1"}
@@ -238,12 +229,12 @@ def test_chat_operations(tls: TlsFiles) -> None:
             assert free not in broker.chats
             await sc.close()
             await other.close()
-    run(test, tls)
+    run(test)
 
 
-def test_invalid_input_is_not_sent(tls: TlsFiles) -> None:
+def test_invalid_input_is_not_sent() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", broker.add_session("claude"))
             count = len(broker.requests)
             with pytest.raises(abc_.MessageError):
@@ -260,16 +251,16 @@ def test_invalid_input_is_not_sent(tls: TlsFiles) -> None:
             with pytest.raises(abc_.MessageError):
                 await sc.select_chat(abc_.ExistingChat(chat=""))
             assert all(r.path.endswith("/events") for r in broker.requests[count:])
-    run(test, tls)
+    run(test)
 
 
-def test_basic_authentication_is_sent(tls: TlsFiles) -> None:
+def test_basic_authentication_is_sent() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             await bc.list_agents()
         expected = "Basic " + base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
         assert last_request(broker).authorization == expected
-    run(test, tls)
+    run(test)
 
 
 # --- Errors ------------------------------------------------------------------------
@@ -281,19 +272,19 @@ def test_basic_authentication_is_sent(tls: TlsFiles) -> None:
     (409, "chat_in_use", abc_.ChatInUseError),
     (503, "agent_unavailable", abc_.AgentUnavailableError),
 ])
-def test_error_answers(tls: TlsFiles, status: int, code: str, error: type[abc_.BrokerError]) -> None:
+def test_error_answers(status: int, code: str, error: type[abc_.BrokerError]) -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             broker.fail_next = (status, code)
             with pytest.raises(error) as info:
                 await bc.list_agents()
             assert info.value.status == status and info.value.error == abc_.ErrorCode(code)
-    run(test, tls)
+    run(test)
 
 
-def test_workspace_not_found(tls: TlsFiles) -> None:
+def test_workspace_not_found() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             with pytest.raises(abc_.WorkspaceNotFoundError) as info:
                 await bc.create_session("claude", "user-1", abc_.NewChat(workspace="missing", model="opus"))
             assert isinstance(info.value, abc_.NotFoundError)
@@ -301,44 +292,44 @@ def test_workspace_not_found(tls: TlsFiles) -> None:
             with pytest.raises(abc_.NotFoundError) as other:
                 await bc.get_session("nobody", "ses_1")
             assert other.value.error is abc_.ErrorCode.NOT_FOUND
-    run(test, tls)
+    run(test)
 
 
-def test_busy_command(tls: TlsFiles) -> None:
+def test_busy_command() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", broker.add_session("claude", state="working"))
             with pytest.raises(abc_.BusyError) as info:
                 await sc.send_command(uuid.uuid4(), "hello")
             assert info.value.status == 409 and info.value.error is abc_.ErrorCode.BUSY
-    run(test, tls)
+    run(test)
 
 
-def test_wrong_login(tls: TlsFiles) -> None:
+def test_wrong_login() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls, password="wrong") as bc:
+        async with client(broker, password="wrong") as bc:
             with pytest.raises(abc_.UnauthorizedError) as info:
                 await bc.list_agents()
             assert info.value.status == 401 and info.value.error is abc_.ErrorCode.UNAUTHORIZED
-    run(test, tls)
+    run(test)
 
 
-def test_answer_that_breaks_the_schema(tls: TlsFiles) -> None:
+def test_answer_that_breaks_the_schema() -> None:
     async def test(broker: FakeBroker) -> None:
         broker.agents["claude"] = "up"   # not a container state of the schema
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             with pytest.raises(abc_.InvalidAnswerError):
                 await bc.list_agents()
-    run(test, tls)
+    run(test)
 
 
-def test_broker_not_reachable(tls: TlsFiles) -> None:
+def test_broker_not_reachable() -> None:
     async def main() -> None:
-        broker = FakeBroker(tls)
+        broker = FakeBroker()
         await broker.start()
         url = broker.url
         await broker.stop()
-        bc = abc_.HttpBrokerClient(url, USERNAME, PASSWORD, "c", cert_file=tls.cert, request_timeout=2)
+        bc = abc_.HttpBrokerClient(url, USERNAME, PASSWORD, "c", request_timeout=2)
         try:
             with pytest.raises(abc_.BrokerUnreachableError):
                 await bc.list_agents()
@@ -347,29 +338,15 @@ def test_broker_not_reachable(tls: TlsFiles) -> None:
     asyncio.run(main())
 
 
-def test_tls_checks_the_host_name(tls: TlsFiles, tmp_path: Path) -> None:
-    other = make_tls_files(tmp_path / "other", ["other.example"])
-
-    async def test(broker: FakeBroker) -> None:
-        async with client(broker, other) as bc:   # the right certificate file, but not the name 127.0.0.1
-            with pytest.raises(abc_.BrokerTlsError):
-                await bc.list_agents()
-    run(test, other)
-    context = abc_.client_context(tls.cert)
-    assert context.check_hostname
-
-
-def test_client_has_no_default_certificate_and_default_timeouts() -> None:
-    with pytest.raises(TypeError):
-        abc_.HttpBrokerClient("https://127.0.0.1:9", USERNAME, PASSWORD, "c")   # type: ignore[call-arg]
+def test_default_timeouts() -> None:
     assert (abc_.HEARTBEAT_TIMEOUT_S, abc_.RECONNECT_INTERVAL_S) == (45.0, 5.0)
 
 
 # --- Streams -----------------------------------------------------------------------
 
-def test_session_stream_gives_state_first_then_live_events(tls: TlsFiles) -> None:
+def test_session_stream_gives_state_first_then_live_events() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             items = sc.events()
             first = await next_item(items)
@@ -396,13 +373,13 @@ def test_session_stream_gives_state_first_then_live_events(tls: TlsFiles) -> Non
             await sc.close()
             assert [item async for item in items] == []
             assert state(sc) is abc_.ConnectionState.CLOSED
-    run(test, tls)
+    run(test)
 
 
-def test_broker_stream(tls: TlsFiles) -> None:
+def test_broker_stream() -> None:
     async def test(broker: FakeBroker) -> None:
         states: list[abc_.ConnectionState] = []
-        async with client(broker, tls, on_connection=states.append) as bc:
+        async with client(broker, on_connection=states.append) as bc:
             assert bc.connection_state is abc_.ConnectionState.NOT_STARTED
             items = bc.events()
             pending = asyncio.ensure_future(next_item(items))
@@ -414,13 +391,13 @@ def test_broker_stream(tls: TlsFiles) -> None:
             assert await pending == abc_.NoticeEvent("claude", None, abc_.NoticeKind.LIFECYCLE, None, "restarted", "en")
             assert await next_item(items) == abc_.LogEvent("claude", "api", abc_.LogLevel.INFO, "t", "up")
         assert states == [abc_.ConnectionState.CONNECTING, abc_.ConnectionState.CONNECTED, abc_.ConnectionState.CLOSED]
-    run(test, tls)
+    run(test)
 
 
-def test_several_session_clients_and_two_broker_clients(tls: TlsFiles) -> None:
+def test_several_session_clients_and_two_broker_clients() -> None:
     async def test(broker: FakeBroker) -> None:
-        first = client(broker, tls, "client-a")
-        second = client(broker, tls, "client-b")
+        first = client(broker, "client-a")
+        second = client(broker, "client-b")
         chat = abc_.NewChat(workspace="x", model="opus")
         sessions = [await first.create_session("claude", "user-1", chat),
                     await first.create_session("claude", "user-1", chat),
@@ -440,13 +417,13 @@ def test_several_session_clients_and_two_broker_clients(tls: TlsFiles) -> None:
         assert all(s.connection_state is abc_.ConnectionState.CLOSED for s in sessions[:2])
         assert sessions[2].connection_state is abc_.ConnectionState.CONNECTED
         await second.close()
-    run(test, tls)
+    run(test)
 
 
-def test_heartbeat_timeout_connects_again_and_gives_a_new_state(tls: TlsFiles) -> None:
+def test_heartbeat_timeout_connects_again_and_gives_a_new_state() -> None:
     async def test(broker: FakeBroker) -> None:
         states: list[abc_.ConnectionState] = []
-        async with client(broker, tls, heartbeat=HEARTBEAT) as bc:
+        async with client(broker, heartbeat=HEARTBEAT) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id, on_connection=states.append)
             items = sc.events()
@@ -460,12 +437,12 @@ def test_heartbeat_timeout_connects_again_and_gives_a_new_state(tls: TlsFiles) -
             assert isinstance(sc.last_error, abc_.StreamTimeoutError)
             assert states[:4] == [abc_.ConnectionState.CONNECTING, abc_.ConnectionState.CONNECTED,
                                   abc_.ConnectionState.RECONNECTING, abc_.ConnectionState.CONNECTED]
-    run(test, tls)
+    run(test)
 
 
-def test_heartbeat_comments_keep_the_stream(tls: TlsFiles) -> None:
+def test_heartbeat_comments_keep_the_stream() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls, heartbeat=HEARTBEAT) as bc:
+        async with client(broker, heartbeat=HEARTBEAT) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id)
             items = sc.events()
@@ -473,12 +450,12 @@ def test_heartbeat_comments_keep_the_stream(tls: TlsFiles) -> None:
             await asyncio.sleep(HEARTBEAT * 3)
             assert broker.stream_connects[session_id] == 1
             assert sc.connection_state is abc_.ConnectionState.CONNECTED
-    run(test, tls, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 8))
+    run(test, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 8))
 
 
-def test_closed_stream_connects_again_after_the_interval(tls: TlsFiles) -> None:
+def test_closed_stream_connects_again_after_the_interval() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id)
             items = sc.events()
@@ -489,12 +466,12 @@ def test_closed_stream_connects_again_after_the_interval(tls: TlsFiles) -> None:
             assert time.monotonic() - started >= RECONNECT - 0.02
             assert broker.stream_connects[session_id] == 2
             assert sc.last_error is None
-    run(test, tls, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 4))
+    run(test, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 4))
 
 
-def test_unavailable_agent_is_tried_again(tls: TlsFiles) -> None:
+def test_unavailable_agent_is_tried_again() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             session_id = broker.add_session("claude")
             broker.stream_status = 503
             sc = bc.session("claude", session_id)
@@ -504,13 +481,13 @@ def test_unavailable_agent_is_tried_again(tls: TlsFiles) -> None:
             assert sc.connection_state in (abc_.ConnectionState.RECONNECTING, abc_.ConnectionState.CONNECTING)
             broker.stream_status = None
             assert isinstance(await next_item(items), abc_.StateEvent)
-    run(test, tls)
+    run(test)
 
 
-def test_404_for_a_stream_is_not_retried(tls: TlsFiles) -> None:
+def test_404_for_a_stream_is_not_retried() -> None:
     async def test(broker: FakeBroker) -> None:
         states: list[abc_.ConnectionState] = []
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", "ses_missing", on_connection=states.append)
             with pytest.raises(abc_.SessionGoneError) as info:
                 async for _ in sc.events():
@@ -522,24 +499,24 @@ def test_404_for_a_stream_is_not_retried(tls: TlsFiles) -> None:
             with pytest.raises(abc_.SessionGoneError):   # a new iterator gives the same result
                 await next_item(sc.events())
         assert states == [abc_.ConnectionState.CONNECTING, abc_.ConnectionState.GONE, abc_.ConnectionState.CLOSED]
-    run(test, tls)
+    run(test)
 
 
-def test_deleted_session_ends_the_stream(tls: TlsFiles) -> None:
+def test_deleted_session_ends_the_stream() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             items = sc.events()
             assert isinstance(await next_item(items), abc_.StateEvent)
             await bc.delete_session("claude", sc.session_id)
             with pytest.raises(abc_.SessionGoneError):
                 await next_item(items)
-    run(test, tls)
+    run(test)
 
 
-def test_close_stops_the_reconnect(tls: TlsFiles) -> None:
+def test_close_stops_the_reconnect() -> None:
     async def test(broker: FakeBroker) -> None:
-        bc = client(broker, tls)
+        bc = client(broker)
         session_id = broker.add_session("claude")
         broker.stream_status = 503
         sc = bc.session("claude", session_id)
@@ -555,12 +532,12 @@ def test_close_stops_the_reconnect(tls: TlsFiles) -> None:
         with pytest.raises(abc_.ClientClosedError):
             bc.session("claude", session_id)
         # run() checks that no task stays after the test.
-    run(test, tls)
+    run(test)
 
 
-def test_event_that_breaks_the_schema_is_given_and_the_stream_continues(tls: TlsFiles) -> None:
+def test_event_that_breaks_the_schema_is_given_and_the_stream_continues() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id)
             items = sc.events()
@@ -576,13 +553,13 @@ def test_event_that_breaks_the_schema_is_given_and_the_stream_continues(tls: Tls
             assert isinstance(invalid[0], abc_.InvalidEvent) and isinstance(invalid[0].error, abc_.MessageError)
             assert await next_item(items) == abc_.StateEvent("claude", session_id, abc_.SessionState.IDLE)
             assert broker.stream_connects[session_id] == 1
-    run(test, tls, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 4))
+    run(test, setup=lambda b: setattr(b, "heartbeat_interval", HEARTBEAT / 4))
 
 
-def test_change_of_session(tls: TlsFiles) -> None:
+def test_change_of_session() -> None:
     """the new session client gets its state; then the program closes the old one."""
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             old = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             old_items = old.events()
             assert isinstance(await next_item(old_items), abc_.StateEvent)
@@ -591,25 +568,25 @@ def test_change_of_session(tls: TlsFiles) -> None:
             await old.close()
             await until(lambda: broker.open_streams(old.session_id) == 0)
             assert broker.open_streams(new.session_id) == 1
-    run(test, tls)
+    run(test)
 
 
-def test_listener_error_does_not_stop_the_stream(tls: TlsFiles) -> None:
+def test_listener_error_does_not_stop_the_stream() -> None:
     def listener(state: abc_.ConnectionState) -> None:
         raise RuntimeError("listener failed")
 
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", broker.add_session("claude"), on_connection=listener)
             assert isinstance(await next_item(sc.events()), abc_.StateEvent)
-    run(test, tls)
+    run(test)
 
 
 @pytest.mark.parametrize("stream", ["session", "broker"])
-def test_401_for_a_stream_is_not_retried(tls: TlsFiles, stream: str) -> None:
+def test_401_for_a_stream_is_not_retried(stream: str) -> None:
     async def test(broker: FakeBroker) -> None:
         session_id = broker.add_session("claude")
-        async with client(broker, tls, password="wrong") as bc:
+        async with client(broker, password="wrong") as bc:
             source: abc_.SessionClient | abc_.BrokerClient = bc.session("claude", session_id) if stream == "session" else bc
             with pytest.raises(abc_.UnauthorizedError) as info:
                 await next_item(source.events())
@@ -621,59 +598,40 @@ def test_401_for_a_stream_is_not_retried(tls: TlsFiles, stream: str) -> None:
                 await next_item(source.events())
             await asyncio.sleep(RECONNECT * 2)
             assert len([r for r in broker.requests if r.path.endswith("/events")]) == 1
-    run(test, tls)
+    run(test)
 
 
-def test_tls_verification_failure_for_a_stream_is_not_retried(tls: TlsFiles, tmp_path: Path) -> None:
-    other = make_tls_files(tmp_path / "other")   # the same names, but not the certificate of the broker
-
-    async def test(broker: FakeBroker) -> None:
-        states: list[abc_.ConnectionState] = []
-        async with client(broker, other) as bc:
-            sc = bc.session("claude", broker.add_session("claude"), on_connection=states.append)
-            with pytest.raises(abc_.BrokerTlsError):
-                await next_item(sc.events())
-            assert state(sc) is abc_.ConnectionState.FAILED
-            await asyncio.sleep(RECONNECT * 2)
-            with pytest.raises(abc_.BrokerTlsError):
-                await bc.list_agents()
-        assert states == [abc_.ConnectionState.CONNECTING, abc_.ConnectionState.FAILED, abc_.ConnectionState.CLOSED]
-        assert broker.requests == []
-    run(test, tls)
-
-
-def test_stream_to_a_broker_that_is_not_reachable_is_tried_again(tls: TlsFiles) -> None:
+def test_stream_to_a_broker_that_is_not_reachable_is_tried_again() -> None:
     async def test(broker: FakeBroker) -> None:
         session_id = broker.add_session("claude")
-        bc = client(broker, tls)
+        bc = client(broker)
         await broker.stop()
         states: list[abc_.ConnectionState] = []
         sc = bc.session("claude", session_id, on_connection=states.append)
         await until(lambda: states.count(abc_.ConnectionState.RECONNECTING) >= 1)
         assert isinstance(sc.last_error, abc_.BrokerUnreachableError)
-        assert not isinstance(sc.last_error, abc_.BrokerTlsError)
         assert sc.last_error.__cause__ is not None   # the cause is not hidden
         await broker.start()   # a new port: the client cannot reach it; the state stays "reconnecting"
         await asyncio.sleep(RECONNECT * 2)
         assert state(sc) is abc_.ConnectionState.RECONNECTING
         await bc.close()
-    run(test, tls)
+    run(test)
 
 
-def test_error_answer_of_a_stream_with_no_body_is_tried_again(tls: TlsFiles) -> None:
+def test_error_answer_of_a_stream_with_no_body_is_tried_again() -> None:
     async def test(broker: FakeBroker) -> None:
         session_id = broker.add_session("claude")
         broker.stream_status, broker.stream_hang = 503, True
-        async with client(broker, tls, request_timeout=0.3) as bc:
+        async with client(broker, request_timeout=0.3) as bc:
             sc = bc.session("claude", session_id)
             await until(lambda: broker.stream_connects[session_id] >= 2)
             assert isinstance(sc.last_error, abc_.BrokerUnreachableError)
-    run(test, tls)
+    run(test)
 
 
-def test_two_readers_of_the_events_end_after_close(tls: TlsFiles) -> None:
+def test_two_readers_of_the_events_end_after_close() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", broker.add_session("claude"))
             assert isinstance(await next_item(sc.events()), abc_.StateEvent)
 
@@ -683,17 +641,17 @@ def test_two_readers_of_the_events_end_after_close(tls: TlsFiles) -> None:
             await asyncio.sleep(0.05)   # both readers wait for an event
             await sc.close()
             assert await asyncio.wait_for(asyncio.gather(*readers), 5) == [0, 0]
-    run(test, tls)
+    run(test)
 
 
 def test_full_queue_drops_the_connection_and_keeps_the_waiting_events(
-        tls: TlsFiles, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """at STREAM_QUEUE_LIMIT the client drops the connection and connects again
     only after the program has read the waiting events."""
     monkeypatch.setattr(stream_module, "STREAM_QUEUE_LIMIT", 3)
 
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id)
             await until(lambda: broker.open_streams(session_id) == 1)
@@ -714,15 +672,15 @@ def test_full_queue_drops_the_connection_and_keeps_the_waiting_events(
             assert texts == [f"s{i}" for i in range(len(texts))] and len(texts) == waiting - 1
             assert isinstance(await next_item(items), abc_.StateEvent)   # the new connection
             assert broker.stream_connects[session_id] == 2
-    run(test, tls)
+    run(test)
 
 
-def test_agent_control_has_its_own_timeout(tls: TlsFiles) -> None:
+def test_agent_control_has_its_own_timeout() -> None:
     """start, stop and restart wait AGENT_CONTROL_TIMEOUT; each other request keeps its timeout."""
     assert abc_.AGENT_CONTROL_TIMEOUT_S == 60.0
 
     async def test(broker: FakeBroker) -> None:
-        bc = abc_.HttpBrokerClient(broker.url, USERNAME, PASSWORD, "c", cert_file=tls.cert, request_timeout=0.2,
+        bc = abc_.HttpBrokerClient(broker.url, USERNAME, PASSWORD, "c", request_timeout=0.2,
                                    agent_control_timeout=2)
         async with bc:
             broker.delay = 0.5
@@ -730,12 +688,12 @@ def test_agent_control_has_its_own_timeout(tls: TlsFiles) -> None:
             with pytest.raises(abc_.BrokerUnreachableError):
                 await bc.list_agents()
             broker.delay = 0
-    run(test, tls)
+    run(test)
 
 
-def test_close_does_not_swallow_the_cancellation_of_its_caller(tls: TlsFiles) -> None:
+def test_close_does_not_swallow_the_cancellation_of_its_caller() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = bc.session("claude", broker.add_session("claude"))
             assert isinstance(await next_item(sc.events()), abc_.StateEvent)
             closing = asyncio.ensure_future(sc.close())
@@ -746,12 +704,12 @@ def test_close_does_not_swallow_the_cancellation_of_its_caller(tls: TlsFiles) ->
                 await closing
             assert state(sc) is abc_.ConnectionState.CLOSED
             # run() checks that the stream task ended.
-    run(test, tls)
+    run(test)
 
 
-def test_no_session_client_is_made_during_the_close_of_the_broker_client(tls: TlsFiles) -> None:
+def test_no_session_client_is_made_during_the_close_of_the_broker_client() -> None:
     async def test(broker: FakeBroker) -> None:
-        bc = client(broker, tls)
+        bc = client(broker)
         first = bc.session("claude", broker.add_session("claude"))
         assert isinstance(await next_item(first.events()), abc_.StateEvent)
         closing = asyncio.ensure_future(bc.close())
@@ -761,12 +719,12 @@ def test_no_session_client_is_made_during_the_close_of_the_broker_client(tls: Tl
             bc.session("claude", broker.add_session("claude"))
         await closing
         # run() checks that no stream task stays.
-    run(test, tls)
+    run(test)
 
 
-def test_character_in_two_chunks(tls: TlsFiles) -> None:
+def test_character_in_two_chunks() -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             session_id = broker.add_session("claude")
             sc = bc.session("claude", session_id)
             items = sc.events()
@@ -779,7 +737,7 @@ def test_character_in_two_chunks(tls: TlsFiles) -> None:
             broker.push_raw(session_id, raw[cut:])
             assert await next_item(items) == abc_.StatusEvent("claude", session_id, abc_.StatusKind.ACTIVITY, "zażółć",
                                                                        language="pl")
-    run(test, tls)
+    run(test)
 
 
 # --- Answers that are not correct ---------------------------------------------------
@@ -795,16 +753,16 @@ def test_character_in_two_chunks(tls: TlsFiles) -> None:
     (503, b'{"error": "agent_unavailable", "message": "x"}', abc_.AgentUnavailableError,
      abc_.ErrorCode.AGENT_UNAVAILABLE),
 ])
-def test_answers_that_are_not_correct(tls: TlsFiles, status: int, raw: bytes, error: type[abc_.BrokerError],
+def test_answers_that_are_not_correct(status: int, raw: bytes, error: type[abc_.BrokerError],
                                       code: abc_.ErrorCode | None) -> None:
     async def test(broker: FakeBroker) -> None:
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             broker.raw_next = (status, raw)
             with pytest.raises(error) as info:
                 await bc.list_agents()
             assert type(info.value) is error
             assert info.value.status == status and info.value.error is code
-    run(test, tls)
+    run(test)
 
 
 # --- SSE ---------------------------------------------------------------------------
@@ -861,11 +819,11 @@ def test_enums_agree_with_the_schema(enum_type: type[enum.StrEnum], path: list[s
     assert node["enum"] == [member.value for member in enum_type]
 
 
-def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
+def test_fake_broker_follows_the_rules_of_the_broker() -> None:
     """duplicates, invalid settings, refused tool policies, the name rules and the order of 400 and 404."""
     async def test(broker: FakeBroker) -> None:
         broker.unsupported_tools = {"Bash"}
-        async with client(broker, tls) as bc:
+        async with client(broker) as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"))
             command = uuid.uuid4()
             assert (await sc.send_command(command, "hi")).status is abc_.CommandStatus.ACCEPTED
@@ -887,7 +845,7 @@ def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
                 with pytest.raises(abc_.BadRequestError):
                     await sc.select_chat(abc_.NewChat(workspace=name, model="opus", force=True))
             # The body comes first, then the session: as the broker.
-            status, text = await raw_request(broker, tls, "PUT", "/agents/claude/sessions/no-such/settings", "{}")
+            status, text = await raw_request(broker, "PUT", "/agents/claude/sessions/no-such/settings", "{}")
             assert (status, json.loads(text)["error"]) == (400, "bad_request")
             items = sc.events()
             assert isinstance(await next_item(items), abc_.StateEvent)
@@ -907,13 +865,12 @@ def test_fake_broker_follows_the_rules_of_the_broker(tls: TlsFiles) -> None:
             assert dropped.kind is abc_.NoticeKind.COMMAND_DROPPED
             assert isinstance(await next_item(items), abc_.StateEvent)
             await sc.close()
-    run(test, tls)
+    run(test)
 
 
-async def raw_request(broker: FakeBroker, tls: TlsFiles, method: str, path: str, data: str) -> tuple[int, str]:
+async def raw_request(broker: FakeBroker, method: str, path: str, data: str) -> tuple[int, str]:
     """One request with the login and without the client library."""
     auth = "Basic " + base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
-    connector = aiohttp.TCPConnector(ssl=abc_.client_context(tls.cert))
-    async with aiohttp.ClientSession(connector=connector) as http:
+    async with aiohttp.ClientSession() as http:
         async with http.request(method, broker.url + path, data=data, headers={"Authorization": auth}) as answer:
             return answer.status, await answer.text()
