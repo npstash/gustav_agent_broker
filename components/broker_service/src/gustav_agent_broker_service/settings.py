@@ -120,7 +120,7 @@ class SecretRef:
 
 @dataclass(frozen=True)
 class Credentials:
-    """The ``credentials`` section. An empty ``socket``: no credential daemon, or AUTH_TRANSPORT_SOCKET."""
+    """The ``credentials`` section. An empty ``socket``: no credential daemon, or CREDS_TRANSPORT_SOCKET."""
     vault: str = ""
     socket: str = ""
     secrets: Mapping[SecretName, SecretRef] = field(default_factory=dict)

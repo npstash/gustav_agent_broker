@@ -159,7 +159,7 @@ def hostops_override(layout: Layout, vaultkeeper_grants: str = "secrets.get:\n  
     (folder / "compose.override.yaml").write_text("services: {}\n")
     (folder / "hostops-grants.override.yaml").write_text(
         "containers.list: {}\ncontainers.watch:\n  - {container: opencode}\n# config ${HOST_CONFIG_HOME}\n")
-    (folder / "maya-auth-vaultkeeper-daemon-grants.override.yaml").write_text(vaultkeeper_grants)
+    (folder / "maya-creds-vaultkeeper-daemon-grants.override.yaml").write_text(vaultkeeper_grants)
     return folder / "compose.override.yaml"
 
 
@@ -170,7 +170,7 @@ def test_grants_files_of_the_override_folder_go_to_the_deploy_folder(layout: Lay
     hostops = layout.deploy_dir / "hostops-grants.override.yaml"
     assert hostops.read_text() == ("containers.list: {}\ncontainers.watch:\n  - {container: opencode}\n"
                                    f"# config {layout.home / '.config'}\n")
-    vaultkeeper = layout.deploy_dir / "maya-auth-vaultkeeper-daemon-grants.override.yaml"
+    vaultkeeper = layout.deploy_dir / "maya-creds-vaultkeeper-daemon-grants.override.yaml"
     assert vaultkeeper.read_text() == "secrets.get:\n  - {vault: vault-example}\n"
     assert (hostops.stat().st_mode & 0o777, vaultkeeper.stat().st_mode & 0o777) == (0o644, 0o644)
     assert not (layout.deploy_dir / "hostops-grants.yaml").exists()

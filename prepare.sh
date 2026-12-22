@@ -7,7 +7,7 @@
 # Service user: SERVICE_USER of config/service.env in the folder of FILE. The process then runs as the service user,
 # and the host folders are the XDG folders of the service user. sudo -u makes its folders and files.
 # Without a service user, the process runs as the user that deploys, with the XDG folders of this user.
-# Grants files: hostops-grants.yaml and maya-auth-vaultkeeper-daemon-grants.yaml of the project, and each
+# Grants files: hostops-grants.yaml and maya-creds-vaultkeeper-daemon-grants.yaml of the project, and each
 # .override.yaml of the folder of FILE. The script replaces each ${NAME} with its value in .env and writes them into
 # the deploy folder, mode 644.
 # The script changes no host folder or file that exists. It replaces the files of the deploy folder.
@@ -16,7 +16,7 @@ set -euo pipefail
 SERVICE="gustav_agent_broker"
 APP_FOLDER="gustav_agent_broker"
 # The daemons of the host that read a grants file of the deploy folder.
-DAEMONS="hostops maya-auth-vaultkeeper-daemon"
+DAEMONS="hostops maya-creds-vaultkeeper-daemon"
 PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fail() { echo "prepare: $*" >&2; exit 1; }

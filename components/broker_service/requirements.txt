@@ -1,8 +1,8 @@
 # Pinned runtime dependencies. The pins of the component client are in ../client/pyproject.toml.
-# The wheels of maya-auth and of the client of hostops come from their GitHub releases.
+# The wheels of maya-creds and of the client of hostops come from their GitHub releases.
 -e ../client
 -e .
-maya-auth @ https://github.com/npstash/maya-auth/releases/download/maya-auth-v0.0.5/maya_auth-0.0.5-py3-none-any.whl
+maya-creds @ https://github.com/npstash/maya-creds/releases/download/maya-creds-v0.0.6/maya_creds-0.0.6-py3-none-any.whl
 gustav-hostops-client @ https://github.com/npstash/gustav_hostops/releases/download/gustav-hostops-client-v0.0.2/gustav_hostops_client-0.0.2-py3-none-any.whl
 cryptography==50.0.2
 keyring==25.7.0

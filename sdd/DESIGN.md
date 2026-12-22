@@ -34,7 +34,7 @@ flowchart TD
     B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project gustav_hostops</i>]
     H --> D[Docker engine<br/><i>external system</i>]
-    B -->|gets secrets with maya-auth, Unix socket| K[Credential daemon<br/><i>external system, maya-auth-vaultkeeper-daemon</i>]
+    B -->|gets secrets with maya-creds, Unix socket| K[Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>]
     K -->|reads secrets| V[(Vault of the broker<br/><i>vault</i>)]
 ```
 
@@ -42,7 +42,7 @@ flowchart TD
 - **Claude server:** the agent for Claude Code. It implements the agent API of this project.
 - **OpenCode:** an agent with its own API. The broker has an adapter for it.
 - **hostops:** the host operation service of the host. It inspects, starts, stops and restarts the granted containers and sends their events (HOSTOPS_SOCKET, section 6.2.2).
-- **Credential daemon:** the credential daemon of maya-auth on the host. It gives the secrets of the granted vault through the socket CREDENTIAL_SOCKET (section 8.4).
+- **Credential daemon:** the credential daemon of maya-creds on the host. It gives the secrets of the granted vault through the socket CREDENTIAL_SOCKET (section 8.4).
 - **Docker engine:** runs the agent containers.
 - **Vault of the broker:** holds the secrets of the broker (section 8.4). The container never mounts it.
 
@@ -589,7 +589,7 @@ Each URL names the container of the agent. The broker reaches it in the Docker n
 
 ### 8.4 Secrets
 
-The broker service gets its secrets from the credential store of maya-auth (wheel 0.0.5, pinned by URL). The process has one store and one preload. At the start, the service makes the store with the preset `CredentialStoreFactory.default(socket=CREDENTIAL_SOCKET)`. In the preload, it reads each configured secret by VAULT, its system and its key. This includes the secrets of a disabled agent.
+The broker service gets its secrets from the credential store of maya-creds (wheel 0.0.6, pinned by URL). The process has one store and one preload. At the start, the service makes the store with the preset `CredentialStoreFactory.default(socket=CREDENTIAL_SOCKET)`. In the preload, it reads each configured secret by VAULT, its system and its key. This includes the secrets of a disabled agent.
 
 - The sources are the credential daemon at CREDENTIAL_SOCKET, then the environment variable of the secret, or the file of `<variable>_FILE`.
 - A missing secret stops the start.
@@ -603,7 +603,7 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
-- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml`. Its grants file `maya-auth-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
+- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml`. Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
 - A client project keeps its own copy of the API login in its own vault.
 
 ## 9. Deployment
@@ -612,14 +612,14 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 - The broker runs as one Docker container on the target host, in the Docker network `gustav`. It publishes no port.
 - The tag `gustav_agent_broker-vX.Y.Z` runs the image release workflow. It runs the tests of each component, then builds the image `ghcr.io/npstash/gustav_agent_broker:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `components/broker_service/pyproject.toml`.
 - The tag `gustav-agent-broker-client-vX.Y.Z` runs the client release workflow. It runs the tests of the client, then publishes a release with the wheel and `SHA256SUMS`. The tag version must be the version of `components/client/pyproject.toml`. A client project installs the wheel of a release, pinned by URL.
-- The image is built from `ubuntu:26.04` with Python 3.14 in a venv. It holds the files of the repository (both components) in `/opt/gustav_agent_broker`. It installs maya-auth and the client of hostops only as their release wheels. It holds no secret and no vault.
+- The image is built from `ubuntu:26.04` with Python 3.14 in a venv. It holds the files of the repository (both components) in `/opt/gustav_agent_broker`. It installs maya-creds and the client of hostops only as their release wheels. It holds no secret and no vault.
 - The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive.
 - The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
 - A host mounts `/run/gustav` read-only at `/run/gustav` with `compose.override.yaml`: the sockets of hostops and of the credential daemon. The container has no vault, no vault tool and no Docker socket.
 - The container runs as the service user of the host, if the host names one: `SERVICE_USER` of `config/service.env` beside the override file. Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID (`HOST_UID`, `HOST_GID`). The process never runs as root.
 - The container has a read-only rootfs and `no-new-privileges`. hostops and the credential daemon refuse a caller without them. HOME is the `tmpfs` `/home/gustav_agent_broker` of the process user. `/tmp` is a `tmpfs` of the process user too.
 - Container control: hostops controls the agent containers. The grants of the broker are host values: the host gives `hostops-grants.override.yaml` beside the override file.
-- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-auth-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
+- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
 - A restart of the container does not update the code. A new release and `deploy.sh` do.
 - `compose.yaml` of this project defines the container `gustav_agent_broker`, with the restart policy `unless-stopped`. It holds no value of a host.
 - The container joins the network key `gustav` with the name `gustav`. Each gustav project uses this key and this name. The first project that starts makes the network. The others use it. Compose shows a warning for a network of another project.
@@ -633,10 +633,10 @@ The broker service gets its secrets from the credential store of maya-auth (whee
 | --- | --- | --- |
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
-| cryptography | Broker service | A dependency of maya-auth |
+| cryptography | Broker service | A dependency of maya-creds |
 | hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.1 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
-| maya-auth (wheel 0.0.5) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
-| maya-auth-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
+| maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
+| maya-creds-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | lingua-language-detector | Broker service | Language of the free texts of each agent |
 
 ## 10. Architecture decisions
@@ -678,7 +678,7 @@ The decisions are in [ADL.md](ADL.md). ADRs:
 | HOSTOPS_SOCKET | `/run/gustav/hostops.sock` | — | `docker.hostops` | The socket of hostops |
 | HOSTOPS_LINE_MAX | 16 | MiB | — | Maximum of one line of hostops |
 | VAULT | empty | — | `credentials.vault` | The name of the vault, e.g. `vault-gustav_agent_broker`. The local file gives it |
-| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-auth-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `AUTH_TRANSPORT_SOCKET` |
+| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
 | FOLDER_WAIT | 5 | s | — | The provider `opencode`: maximum wait for a new workspace folder |
 | FOLDER_POLL | 0.1 | s | — | The provider `opencode`: interval of the checks of a new workspace folder |
 | MODEL_WAIT | 30 | s | — | The provider `opencode`: maximum wait for a requested model that OpenCode does not list |

@@ -17,7 +17,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 from fake_agent import OWN_NAME, FakeAgent
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 from docker_host import DockerHost
 from rig import (CLAUDE_AUTHORIZATION, CONTAINER, BrokerEvents, Rig, engine, next_item, pending_tasks, run, settings_for,
                  until)

@@ -10,7 +10,7 @@ import pytest
 from docker_host import DockerHost, docker_event
 from fake_agent import FakeAgent
 from gustav_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 from rig import CONTAINER, engine, pending_tasks, settings_for, until
 
 import gustav_agent_broker_client as abc_
