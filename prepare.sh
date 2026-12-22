@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prepare the deployment of the Agent Broker.
-#   prepare.sh                     make the host folders, copy compose.yaml into the deploy folder, write .env beside it
+#   prepare.sh                     make the host folders, copy compose.yaml and gateway/haproxy.cfg into the deploy
+#                                  folder, write .env beside it
 #   prepare.sh --override FILE     also copy FILE as compose.override.yaml
 #   prepare.sh --dry-run ...       print the steps; change nothing
 # Run it as the user that deploys, not as root. The deploy folder is in the home of this user.
@@ -65,6 +66,9 @@ as_owner mkdir -p "$HOST_CONFIG_HOME/$APP_FOLDER"
 act mkdir -p "$DEPLOY_DIR"
 
 act cp "$PROJECT/compose.yaml" "$DEPLOY_DIR/compose.yaml"
+# The configuration of the gateway. The container reads it as HOST_UID: mode 644.
+act mkdir -p "$DEPLOY_DIR/gateway"
+act install -m 644 "$PROJECT/gateway/haproxy.cfg" "$DEPLOY_DIR/gateway/haproxy.cfg"
 if [[ -n "$override" ]]; then
     act cp "$override" "$DEPLOY_DIR/compose.override.yaml"
 else

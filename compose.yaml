@@ -6,8 +6,9 @@
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
 # A host mounts /run/gustav read-only with compose.override.yaml: the sockets of the host operation service hostops
 # and of the credential daemon. The container has no Docker socket.
-# The container is in the Docker network gustav. The clients and the agents reach each other there by container name.
-# The broker publishes no port: the clients are containers in the same network.
+# The broker is only in the Docker network gustav: the clients reach it there by container name. The agents are in the
+# Docker network agents and cannot reach the broker. The gateway, HAProxy in both networks, forwards the calls of the
+# broker to the agents (gateway/haproxy.cfg; prepare.sh copies it into the deploy folder). Nothing publishes a port.
 name: gustav_agent_broker
 
 services:
@@ -41,7 +42,32 @@ services:
         bind:
           create_host_path: false
 
-# The network of the gustav services. The first project that starts makes it; the others use it.
+  gateway:
+    container_name: gustav_agent_broker_gateway
+    image: haproxy:3.4.10-alpine
+    networks:
+      - gustav
+      - agents
+    restart: unless-stopped
+    user: "${HOST_UID:?run prepare.sh}:${HOST_GID:?run prepare.sh}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=${HOST_UID},gid=${HOST_GID},mode=0700
+    volumes:
+      # The configuration of HAProxy, from the deploy folder. The image reads this path by default.
+      - type: bind
+        source: ./gateway/haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+        read_only: true
+        bind:
+          create_host_path: false
+
+# The networks of the gustav services and of the agents. The first project that starts makes each one; the others use
+# it.
 networks:
   gustav:
     name: gustav
+  agents:
+    name: agents

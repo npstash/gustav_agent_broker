@@ -14,7 +14,7 @@ The Agent Broker gives one API for several coding agents. A client selects an ag
 - Quality attributes: none defined. This project has no QAS.
 - Constraints:
   - The broker keeps no state on disk. A restart of the broker loses no data.
-  - The broker and the agents are containers in the Docker network `gustav`. They use HTTP with no TLS and publish no port. The broker and the clients reach each other by container name.
+  - The broker and the clients are containers in the Docker network `gustav`. The agents are containers in the Docker network `agents` and cannot reach the broker. The gateway of the broker, in both networks, forwards the calls of the broker to the agents. Each uses HTTP with no TLS and publishes no port. Each reaches the others by container name.
   - The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
   - Each client uses one agent and one session at a time. Several clients work in parallel. Several users share one agent.
   - The broker and the agents trust their clients. They do not check who the client is or which user it names. Nothing separates the users on the agent side (section 11).
@@ -23,15 +23,16 @@ The Agent Broker gives one API for several coding agents. A client selects an ag
 
 ## 3. System context (C4 level 1)
 
-System boundary: the broker service, its client library and the agent API contract. The agents, hostops, the credential daemon, Docker and the vault are outside.
+System boundary: the broker service, its gateway, its client library and the agent API contract. The agents, hostops, the credential daemon, Docker and the vault are outside.
 
 ```mermaid
 flowchart TD
     C1[Voice client<br/><i>client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
     C2[RAG client<br/><i>client, future</i>] -->|commands, events, HTTP| B
     C3[Security scanner<br/><i>client</i>] -->|commands, events, HTTP| B
-    B -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
-    B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
+    B -->|agent API and OpenCode API, HTTP| G[Gateway<br/><i>HAProxy, part of this system</i>]
+    G -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
+    G -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project gustav_hostops</i>]
     H --> D[Docker engine<br/><i>external system</i>]
     B -->|gets secrets with maya-creds, Unix socket| K[Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>]
@@ -39,6 +40,7 @@ flowchart TD
 ```
 
 - **Client:** a program that sends commands to an agent and reads the events. It uses the client library.
+- **Gateway:** HAProxy in the Docker networks `gustav` and `agents`. It forwards TCP from the broker to the two agents and to nothing else, so an agent cannot reach the broker.
 - **Claude server:** the agent for Claude Code. It implements the agent API of this project.
 - **OpenCode:** an agent with its own API. The broker has an adapter for it.
 - **hostops:** the host operation service of the host. It inspects, starts, stops and restarts the granted containers and sends their events (HOSTOPS_SOCKET, section 6.2.2).
@@ -54,9 +56,11 @@ flowchart TD
     subgraph S[Agent Broker project]
         L[Client library<br/><i>Python wheel</i>] -->|JSON and SSE, HTTP| B[Broker service<br/><i>Python, aiohttp, Docker container</i>]
         SC[Agent API contract<br/><i>JSON Schema file</i>]
+        G[Gateway<br/><i>HAProxy, Docker container</i>]
     end
-    B -->|agent API| A1[Claude server]
-    B -->|OpenCode API| A2[OpenCode]
+    B -->|agent API, OpenCode API| G
+    G -->|agent API| A1[Claude server]
+    G -->|OpenCode API| A2[OpenCode]
     B -->|hostops socket| H[hostops]
     A1 -.->|implements| SC
     L -.->|uses| SC
@@ -582,10 +586,10 @@ Default agents:
 
 | Name | Enabled | Provider | URL | Container |
 | --- | --- | --- | --- | --- |
-| `claude` | yes | `agent_api` | `http://gustav_claude_server:38444` | `gustav_claude_server` |
-| `opencode` | no (a host enables it in `local.yaml`) | `opencode` | `http://opencode:4096` | `opencode` |
+| `claude` | yes | `agent_api` | `http://gustav_agent_broker_gateway:38444` | `gustav_claude_server` |
+| `opencode` | no (a host enables it in `local.yaml`) | `opencode` | `http://gustav_agent_broker_gateway:4096` | `opencode` |
 
-Each URL names the container of the agent. The broker reaches it in the Docker network `gustav`.
+Each URL names the gateway of the broker and the port of the agent. The gateway forwards the port to the container of the agent in the Docker network `agents`.
 
 ### 8.4 Secrets
 
@@ -609,20 +613,21 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 ## 9. Deployment
 
 - The target environment: Ubuntu Server 26.04 LTS, Docker Engine with the rootful daemon.
-- The broker runs as one Docker container on the target host, in the Docker network `gustav`. It publishes no port.
+- The broker runs as one Docker container on the target host, in the Docker network `gustav`. Its gateway is a second container, `gustav_agent_broker_gateway`, in the networks `gustav` and `agents`. Neither publishes a port.
 - The tag `gustav_agent_broker-vX.Y.Z` runs the image release workflow. It runs the tests of each component, then builds the image `ghcr.io/npstash/gustav_agent_broker:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `components/broker_service/pyproject.toml`.
 - The tag `gustav-agent-broker-client-vX.Y.Z` runs the client release workflow. It runs the tests of the client, then publishes a release with the wheel and `SHA256SUMS`. The tag version must be the version of `components/client/pyproject.toml`. A client project installs the wheel of a release, pinned by URL.
 - The image is built from `ubuntu:26.04` with Python 3.14 in a venv. It holds the files of the repository (both components) in `/opt/gustav_agent_broker`. It installs maya-creds and the client of hostops only as their release wheels. It holds no secret and no vault.
 - The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive.
-- The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
+- The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version, `prepare.sh` and `gateway/haproxy.cfg`. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
 - A host mounts `/run/gustav` read-only at `/run/gustav` with `compose.override.yaml`: the sockets of hostops and of the credential daemon. The container has no vault, no vault tool and no Docker socket.
 - The container runs as the service user of the host, if the host names one: `SERVICE_USER` of `config/service.env` beside the override file. Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID (`HOST_UID`, `HOST_GID`). The process never runs as root.
 - The container has a read-only rootfs and `no-new-privileges`. hostops and the credential daemon refuse a caller without them. HOME is the `tmpfs` `/home/gustav_agent_broker` of the process user. `/tmp` is a `tmpfs` of the process user too.
 - Container control: hostops controls the agent containers. The grants of the broker are host values: the host gives `hostops-grants.override.yaml` beside the override file.
-- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
+- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml`, `gateway/haproxy.cfg` (mode 644) and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
 - A restart of the container does not update the code. A new release and `deploy.sh` do.
-- `compose.yaml` of this project defines the container `gustav_agent_broker`, with the restart policy `unless-stopped`. It holds no value of a host.
-- The container joins the network key `gustav` with the name `gustav`. Each gustav project uses this key and this name. The first project that starts makes the network. The others use it. Compose shows a warning for a network of another project.
+- `compose.yaml` of this project defines the containers `gustav_agent_broker` and `gustav_agent_broker_gateway`, with the restart policy `unless-stopped`. It holds no value of a host.
+- The broker joins only the network key `gustav` with the name `gustav`. The gateway joins `gustav` and the network key `agents` with the name `agents`. Each gustav project uses these keys and names. The first project that starts makes a network. The others use it. Compose shows a warning for a network of another project.
+- The gateway is the official HAProxy image, pinned by tag. It runs as the process user, with a read-only rootfs, `no-new-privileges` and a `tmpfs` `/tmp`. It reads `gateway/haproxy.cfg` of the deploy folder, read-only. It forwards TCP: port 38444 to `gustav_claude_server:38444` and port 4096 to `opencode:4096`. It resolves the agents with the Docker DNS server, so it starts while an agent is down and finds a recreated container. It does not see or change the login of the broker.
 - Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
@@ -638,6 +643,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-creds-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | lingua-language-detector | Broker service | Language of the free texts of each agent |
+| HAProxy (image `haproxy:3.4.10-alpine`) | Gateway | TCP forward from the broker to the agents |
 
 ## 10. Architecture decisions
 

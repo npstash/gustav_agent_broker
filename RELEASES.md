@@ -1,5 +1,12 @@
 # Releases
 
+## gustav-agent-broker-service 0.1.5 — 2026-12-22 — 11b059c77be1
+
+### Functional changes
+- The broker is only in the Docker network `gustav`. A second container, the gateway `gustav_agent_broker_gateway` (HAProxy), is in the networks `gustav` and `agents` and forwards the calls of the broker to the agents. Put the agents into the network `agents`: they cannot reach the broker.
+- The default URLs of the agents name the gateway: `http://gustav_agent_broker_gateway:38444` and `http://gustav_agent_broker_gateway:4096`.
+- The deploy bundle holds `gateway/haproxy.cfg`. `prepare.sh` copies it into the deploy folder.
+
 ## gustav-agent-broker-service 0.1.4 — 2026-12-22 — d057faaf97b2
 
 ### Functional changes

@@ -15,7 +15,7 @@ import pytest
 from ruamel.yaml import YAML
 
 PROJECT = Path(__file__).resolve().parents[3]
-FILES = ("prepare.sh", "compose.yaml")
+FILES = ("prepare.sh", "compose.yaml", "gateway/haproxy.cfg")
 # A fake docker. It records its arguments in the file named by FAKE_DOCKER_LOG.
 FAKE_DOCKER = """#!/usr/bin/env bash
 printf 'docker %s\\n' "$*" >> "$FAKE_DOCKER_LOG"
@@ -63,6 +63,7 @@ def layout(tmp_path: Path) -> Layout:
     project = base / "release"
     project.mkdir(parents=True)
     for name in FILES:
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(PROJECT / name, project / name)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -116,6 +117,9 @@ def test_run_with_override_writes_the_deploy_folder(layout: Layout) -> None:
     assert layout.config_dir.is_dir()
     assert (layout.deploy_dir / "compose.yaml").read_text() == (PROJECT / "compose.yaml").read_text()
     assert (layout.deploy_dir / "compose.override.yaml").read_text() == "services: {}\n"
+    gateway_config = layout.deploy_dir / "gateway" / "haproxy.cfg"
+    assert gateway_config.read_text() == (PROJECT / "gateway" / "haproxy.cfg").read_text()
+    assert gateway_config.stat().st_mode & 0o777 == 0o644
     env_lines = layout.env_lines()
     assert env_lines[1:] == [f"HOST_UID={os.getuid()}", f"HOST_GID={os.getgid()}",
                              f"HOST_CONFIG_HOME={layout.home / '.config'}"]
@@ -150,6 +154,47 @@ def test_compose_file_is_ready_for_hostops_and_the_credential_daemon() -> None:
     assert "group_add" not in broker
     text = (PROJECT / "compose.yaml").read_text()
     assert "docker.sock" not in text and "DOCKER_GID" not in text
+
+
+def compose_services() -> dict[str, dict[str, object]]:
+    services = load_yaml(PROJECT / "compose.yaml")["services"]
+    assert isinstance(services, dict)
+    return {str(name): service for name, service in services.items() if isinstance(service, dict)}
+
+
+def test_compose_file_keeps_the_agents_away_from_the_broker() -> None:
+    services = compose_services()
+    broker, gateway = services["broker"], services["gateway"]
+    assert broker["networks"] == ["gustav"]
+    assert gateway["networks"] == ["gustav", "agents"]
+    assert load_yaml(PROJECT / "compose.yaml")["networks"] == {"gustav": {"name": "gustav"}, "agents": {"name": "agents"}}
+    assert "ports" not in broker and "ports" not in gateway
+    assert gateway["container_name"] == "gustav_agent_broker_gateway"
+    assert gateway["image"] == "haproxy:3.4.10-alpine"
+    assert gateway["read_only"] is True and gateway["security_opt"] == ["no-new-privileges:true"]
+    volumes = gateway["volumes"]
+    assert isinstance(volumes, list) and len(volumes) == 1 and isinstance(volumes[0], dict)
+    assert (volumes[0]["source"], volumes[0]["target"], volumes[0]["read_only"]) == (
+        "./gateway/haproxy.cfg", "/usr/local/etc/haproxy/haproxy.cfg", True)
+
+
+def gateway_listeners() -> dict[str, str]:
+    """Each bind address of gateway/haproxy.cfg with the address of its server."""
+    listeners: dict[str, str] = {}
+    bind = ""
+    for line in (PROJECT / "gateway" / "haproxy.cfg").read_text().splitlines():
+        words = line.split()
+        if words[:1] == ["listen"]:
+            bind = ""
+        elif words[:1] == ["bind"]:
+            bind = words[1]
+        elif words[:1] == ["server"] and bind:
+            listeners[bind] = words[2]
+    return listeners
+
+
+def test_gateway_forwards_only_to_the_agents() -> None:
+    assert gateway_listeners() == {":38444": "gustav_claude_server:38444", ":4096": "opencode:4096"}
 
 
 def hostops_override(layout: Layout, vaultkeeper_grants: str = "secrets.get:\n  - {vault: vault-example}\n") -> Path:

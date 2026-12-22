@@ -4,7 +4,8 @@ server:
   host: 0.0.0.0              # BROKER_HOST: one address, or a list of addresses
   port: 38443                # BROKER_PORT
 
-# The two supported agents, with all their settings. Each URL names the container of the agent in the Docker network. A local file can change each value, also `enabled`.
+# The two supported agents, with all their settings. Each URL names the gateway of the broker and the port of the agent:
+# the gateway forwards it to the agent in the Docker network agents. A local file can change each value, also `enabled`.
 # A local file cannot add an agent. The service does not serve an agent with `enabled: false`.
 # The provider of each agent: agent_api or opencode. The provider opencode needs the secret opencode_password and
 # workspace_root: the folder of the workspaces in the container of OpenCode.
@@ -12,12 +13,12 @@ agents:
   claude:
     enabled: true
     provider: agent_api
-    url: http://gustav_claude_server:38444
+    url: http://gustav_agent_broker_gateway:38444
     container: gustav_claude_server
   opencode:
     enabled: false           # a host enables it in local.yaml
     provider: opencode
-    url: http://opencode:4096
+    url: http://gustav_agent_broker_gateway:4096
     container: opencode
     workspace_root: /home/opencode/workspace
 

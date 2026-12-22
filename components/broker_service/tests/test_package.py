@@ -25,8 +25,8 @@ def test_default_configuration_follows_the_design() -> None:
         "system": "", "key": "username", "env": "GUSTAV_AGENT_BROKER_CLAUDE_USERNAME"}
     assert conf.get_str_map("credentials.secrets.claude_password") == {
         "system": "", "key": "password", "env": "GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD"}
-    assert conf.get_str("agents.claude.url") == "http://gustav_claude_server:38444"
-    assert conf.get_str("agents.opencode.url") == "http://opencode:4096"
+    assert conf.get_str("agents.claude.url") == "http://gustav_agent_broker_gateway:38444"
+    assert conf.get_str("agents.opencode.url") == "http://gustav_agent_broker_gateway:4096"
     assert conf.get_str("agents.claude.provider") == "agent_api"
     assert conf.get_str("agents.opencode.container") == "opencode"
     assert conf.get_str("credentials.vault") == ""

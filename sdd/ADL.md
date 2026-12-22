@@ -149,3 +149,7 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261221-03 Nestor d02e49e6054f The default configuration addresses the agents by container name: http://gustav_claude_server:38444 and http://opencode:4096
 - 20261221-04 Nestor d02e49e6054f The broker logs in to the agent claude with HTTP basic authentication; the login comes from the vault of the broker
 - 20261222-01 Nestor d057faaf97b2 maya-auth is renamed to maya-creds completely with no alias: the broker uses the wheel maya-creds 0.0.6, the credential daemon maya-creds-vaultkeeper-daemon, its socket /run/gustav/maya-creds-vaultkeeper-daemon.sock and its grants file maya-creds-vaultkeeper-daemon-grants.yaml
+- 20261222-02 Nestor 11b059c77be1 The broker joins only the Docker network gustav
+- 20261222-03 Nestor 11b059c77be1 The gateway of the broker, HAProxy in the Docker networks gustav and agents, carries the calls of the broker to the agents; it forwards only to the agents
+- 20261222-04 Nestor 11b059c77be1 The agents are in the Docker network agents and cannot reach the broker
+- 20261222-05 Nestor 11b059c77be1 The default agent addresses are those of the gateway: http://gustav_agent_broker_gateway:38444 and http://gustav_agent_broker_gateway:4096
