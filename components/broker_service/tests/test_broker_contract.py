@@ -8,7 +8,7 @@ from pathlib import Path
 from docker_host import DockerHost
 from fake_agent import FakeAgent
 from fake_opencode import FakeOpencode
-from maya_auth import CredentialStore
+from maya_creds import CredentialStore
 from rig import OPENCODE_PASSWORD, PASSWORD, USERNAME, Rig, engine, run, settings_for
 
 from gustav_agent_broker_service.app import Broker

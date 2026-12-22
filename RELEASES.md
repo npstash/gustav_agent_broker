@@ -1,5 +1,13 @@
 # Releases
 
+## gustav-agent-broker-service 0.1.4 — 2026-12-22 — d057faaf97b2
+
+### Functional changes
+- The broker uses the wheel maya-creds 0.0.6 in place of maya-auth.
+- The credential daemon is `maya-creds-vaultkeeper-daemon`. Its socket is `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Set `credentials.socket` to this path.
+- The environment variable of the default socket is `CREDS_TRANSPORT_SOCKET`. The broker does not read `AUTH_TRANSPORT_SOCKET`.
+- The grants file of the credential daemon is `maya-creds-vaultkeeper-daemon-grants.yaml`, and its override is `maya-creds-vaultkeeper-daemon-grants.override.yaml`. `prepare.sh` and the deploy bundle do not use the old file names.
+
 ## gustav-agent-broker-service 0.1.3 — 2026-12-21 — d02e49e6054f
 
 ### Functional changes

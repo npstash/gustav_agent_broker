@@ -1,7 +1,7 @@
 # Image of the broker service.
 # The build context is the root of the repository: the release workflow builds from the files of the tag.
 # .dockerignore keeps git data and local files out. The image holds no secret and no vault.
-# maya-auth and the client of hostops come as release wheels, pinned by URL in requirements.txt.
+# maya-creds and the client of hostops come as release wheels, pinned by URL in requirements.txt.
 # A host mounts the socket folder /run/gustav of the credential daemon and hostops (compose.override.yaml of the host).
 # The base image floats: ARG BASE_IMAGE names it by tag. The release workflow pulls the tag and gives
 # BASE_IMAGE with the digest of the pulled image, so the label gustav.base.image records the digest.

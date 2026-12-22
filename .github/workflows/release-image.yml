@@ -91,7 +91,7 @@ jobs:
           sed "s|image: $IMAGE:<version>|image: $IMAGE:$VERSION|" compose.yaml > "$bundle/compose.yaml"
           grep -q "image: $IMAGE:$VERSION" "$bundle/compose.yaml" || { echo "compose.yaml names no image." >&2; exit 1; }
           cp prepare.sh "$bundle/"
-          for name in hostops-grants.yaml maya-auth-vaultkeeper-daemon-grants.yaml; do
+          for name in hostops-grants.yaml maya-creds-vaultkeeper-daemon-grants.yaml; do
               [ ! -f "$name" ] || cp "$name" "$bundle/"
           done
           chmod 755 "$bundle/prepare.sh"

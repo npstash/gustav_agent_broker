@@ -37,12 +37,12 @@ language:
   threshold: 0.70            # LANGUAGE_THRESHOLD
   min_words: 4               # LANGUAGE_MIN_WORDS: a shorter reply keeps the current language of the session
 
-# The secrets come from the credential store of maya-auth. The service reads each secret at the start.
+# The secrets come from the credential store of maya-creds. The service reads each secret at the start.
 # Each secret comes from its system and key in the vault: through the credential daemon at credentials.socket,
 # else from the environment variable env, or from the file of <env>_FILE. local.yaml gives the vault and the system of each secret.
 credentials:
   vault: ""                          # the name of the vault; local.yaml gives it
-  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-auth-vaultkeeper-daemon.sock
+  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-creds-vaultkeeper-daemon.sock
   secrets:
     api_username: {system: "", key: username, env: GUSTAV_AGENT_BROKER_API_USERNAME}
     api_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_API_PASSWORD}

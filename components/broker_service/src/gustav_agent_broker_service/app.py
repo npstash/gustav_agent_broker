@@ -1,6 +1,6 @@
 """Start and stop the broker service.
 
-``main`` reads the configuration, makes the credential store of maya-auth, preloads each configured secret and
+``main`` reads the configuration, makes the credential store of maya-creds, preloads each configured secret and
 runs the broker until SIGTERM or SIGINT. The broker keeps no state on disk.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ import asyncio
 import signal
 
 from aiohttp import web
-from maya_auth import CredentialStore, CredentialStoreError, CredentialStoreFactory
+from maya_creds import CredentialStore, CredentialStoreError, CredentialStoreFactory
 
 from . import config as cfg
 from . import hostops, logs, router, settings

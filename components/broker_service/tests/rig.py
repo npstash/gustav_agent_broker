@@ -16,7 +16,7 @@ import aiohttp
 from docker_host import DockerHost
 from fake_agent import FakeAgent
 from gustav_hostops_client.fake import async_fake_hostops
-from maya_auth import CredentialStore, FakeSecret
+from maya_creds import CredentialStore, FakeSecret
 from yarl import URL
 
 import gustav_agent_broker_client as abc_
@@ -35,7 +35,7 @@ OPENCODE_PASSWORD = "opencode-test-password"
 CLAUDE_USERNAME = "claude-user"
 CLAUDE_PASSWORD = "claude-test-password"
 VAULT = "vault-example"
-CREDENTIALS = Credentials(vault=VAULT, socket="/run/example/maya-auth-vaultkeeper-daemon.sock", secrets={
+CREDENTIALS = Credentials(vault=VAULT, socket="/run/example/maya-creds-vaultkeeper-daemon.sock", secrets={
     SecretName.API_USERNAME: SecretRef(system="Example API 01", key="username", env="GUSTAV_AGENT_BROKER_API_USERNAME"),
     SecretName.API_PASSWORD: SecretRef(system="Example API 01", key="password", env="GUSTAV_AGENT_BROKER_API_PASSWORD"),
     SecretName.OPENCODE_PASSWORD: SecretRef(system="Example OpenCode 01", key="password",

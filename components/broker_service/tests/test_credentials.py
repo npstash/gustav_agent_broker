@@ -1,4 +1,4 @@
-"""The secrets of the broker: the credentials section of local.yaml and the credential store of maya-auth.
+"""The secrets of the broker: the credentials section of local.yaml and the credential store of maya-creds.
 
 The system names are invented. The fake store of the fixture ``store`` stands for the credential daemon and the vault.
 """
@@ -8,7 +8,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
-from maya_auth import CredentialStore, SecretNotFoundError
+from maya_creds import CredentialStore, SecretNotFoundError
 from rig import CREDENTIALS, SECRET_VALUES
 
 from gustav_agent_broker_service import app, settings
