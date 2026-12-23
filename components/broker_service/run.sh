@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launcher of the broker service.
 #   run.sh                      in a venv: run the broker service in the foreground
-#   run.sh test [pytest args]   in a venv: install the dev requirements and run the checks and the tests
+#   run.sh test [pytest args]   in a venv: install the dev requirements and run the checks and the tests, measure the line coverage
 # The venv installs the component client from ../client as a path dependency (requirements.txt).
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +31,14 @@ case "${1:-}" in
     test)
         shift
         "$venv/bin/python" -m pip install --quiet -r requirements-dev.txt
-        exec "$venv/bin/python" -m pytest tests "$@"
+        # Line coverage of src/ and of the component client with pytest-cov: these tests run the agent contract
+        # suite of the client. The data file and the reports stay in .local_assets/coverage/: html/index.html
+        # and coverage.json.
+        cov="$dir/.local_assets/coverage"
+        mkdir -p "$cov"
+        export COVERAGE_FILE="$cov/.coverage"
+        exec "$venv/bin/python" -m pytest tests --cov="$dir/src" --cov="$dir/../client/src" --cov-report=term \
+            --cov-report="html:$cov/html" --cov-report="json:$cov/coverage.json" "$@"
         ;;
     *)
         echo "usage: run.sh | run.sh test [pytest args]" >&2
