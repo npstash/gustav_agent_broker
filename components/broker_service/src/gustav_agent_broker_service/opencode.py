@@ -351,10 +351,6 @@ class OpencodeProvider(AgentProvider):
         # One change of the sessions and the chats at a time: the session data moves between chats.
         self._lock = asyncio.Lock()
 
-    @property
-    def agent(self) -> str:
-        return self._agent
-
     def _http(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(headers={"Authorization": self._auth})
