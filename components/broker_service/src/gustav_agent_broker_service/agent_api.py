@@ -113,6 +113,10 @@ class AgentApiProvider(AgentProvider):
         self.request_timeout = request_timeout
         self._session: aiohttp.ClientSession | None = None
 
+    @property
+    def agent(self) -> str:
+        return self._agent
+
     def _url(self, path: str) -> URL:
         """The URL of a path at the agent. ``encoded``: yarl does not decode and not normalize the path."""
         return URL(self.url + path, encoded=True)

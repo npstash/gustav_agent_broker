@@ -47,7 +47,12 @@ class UpstreamStream(ABC):
 
 
 class AgentProvider(ABC):
-    """The operations of the broker API on one agent."""
+    """The operations of the broker API on one agent. ``agent`` is the name of the agent."""
+
+    @property
+    @abstractmethod
+    def agent(self) -> str:
+        """The name of the agent in the configuration."""
 
     async def open(self) -> None:
         """Prepare the provider at the start of the broker, e.g. read the workspace root. Default: nothing."""
