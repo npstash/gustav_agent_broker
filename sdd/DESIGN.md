@@ -4,14 +4,8 @@
 
 ## Terms
 
-- **Agent stream:** the SSE stream of one agent with its lifecycle notices and its log lines.
-- **Broker stream:** the SSE stream of the broker for all agents. It gives the lifecycle notices and the log lines of the agents.
 - **Client ID:** the ID that a client gives when it creates a session. The session keeps it.
 - **Client stream:** a stream that a client reads from the broker.
-- **Hold:** a session holds the chat that was its current chat when the agent keeps the chat for the session after a change.
-- **Local file:** the file `local.yaml` of the configuration folder of a host. It changes default values of the configuration.
-- **Session stream:** the SSE stream of the events of one session.
-- **Tool policy:** the tools that an agent can use in a session: a list of allowed tools, or each tool of the agent, and a list of denied tools.
 - **Turn:** the work of an agent on one command, or on a task that the agent starts itself, until its result.
 - **Upstream stream:** a stream that the broker reads from an agent: one session stream for each client session stream, and one agent stream for each agent.
 
@@ -596,32 +590,7 @@ sequenceDiagram
 
 ### 8.2 Message schemas
 
-`messages.schema.json` in this repository is the contract (JSON Schema, draft 2020-12). It comes from the schema of the earlier API of the Claude server. It is package data of the client wheel. Each client and each agent reads it from the installed package with `importlib.resources`, never by a path of a repository. No project keeps a copy.
-
-Changes against the schema of the earlier API of the Claude server:
-
-| Message | Change |
-| --- | --- |
-| `SessionCreateRequest` | New: `client`, `user`, and the first chat: `chat`, or a new chat with `workspace`, `model`, `effort`, `force` (`oneOf`). |
-| `Session` | New: `id`, `agent`, `client`, `user`, `state`, `tools`, and `chat`: the current chat as a `Chat`. |
-| `Chat`, `ChatList` | New. `Chat`: `id`, `agent`, `user`, `workspace`, `workspace_path`, `model`, `effort`, `title` (string or null), `created_at`, `last_modified`, `session` (string or null). `ChatList`: a list of `Chat`. |
-| `ChatSelectRequest` | New: `chat`, or a new chat with `workspace`, `model`, `effort`, `force` (`oneOf`). |
-| `UserId` | New: 1 to USER_ID_MAX (32) characters of `a-z`, `0-9`, `_`, `-`. |
-| `ChatEvent`, `AgentApiChatEvent` | New: the event `chat` with `session` and `chat` (a `Chat`). `ChatEvent` requires `agent`. |
-| `SessionList` | New: a list of `Session`. |
-| `AgentList`, `AgentResult`, `AgentStatus` | New. `AgentList`: `name`, `provider`, `container_state`, `agent_state` and `version` of each agent. `AgentResult`: `agent`, `container_state`. `AgentStatus`: `uptime_s`, `version`, `open_sessions`. `AgentStatus` replaces `ServerStatus`. |
-| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | New required fields `agent` and `session` in the events of a session stream. |
-| `NoticeEvent`, `LogEvent` of the broker stream | New required field `agent`. |
-| `StatusEvent`, `AgentApiStatusEvent` | New: the kind `retry` with `attempt` and `retry_at`, and the field `language`: required in `StatusEvent`, optional in `AgentApiStatusEvent`. |
-| `NoticeEvent`, `AgentApiNoticeEvent` | New: the kind `background_result`, and the field `language`: required in `NoticeEvent`, optional in `AgentApiNoticeEvent`. |
-| `AgentApiStateEvent`, `AgentApiStatusEvent`, `AgentApiReplyEvent`, `AgentApiNoticeEvent`, `AgentApiLogEvent` | New: the events of the agent API. The field `agent` is optional. |
-| `AgentApiReplyEvent`, `ReplyEvent` | `AgentApiReplyEvent` has no `language`. `ReplyEvent` has its own definition, with `agent` and `language` required. |
-| `ErrorResponse` | New error values: `workspace_not_found`, `agent_unavailable`. |
-| `RestartResult`, `ServerStatus` | Removed. |
-| `SessionCreateRequest` | New: `tools` (`ToolPolicy`), `instructions`. |
-| `ToolPolicy`, `SessionSettingsRequest`, `ModelList`, `EffortList` | New: see "Session settings" in section 6.1.1. `model` and `effort` of `SessionSettingsRequest` change the current chat. |
-| `ErrorResponse` | New error values: `invalid_setting`, `unsupported_tools`, `chat_in_use`. |
-| `CommandRequest`, `CommandAccepted`, `Config*`, `SessionResult`, `SessionState`, `Language` | No change. |
+`messages.schema.json` in this repository is the contract (JSON Schema, draft 2020-12). It is package data of the client wheel. Each client and each agent reads it from the installed package with `importlib.resources`, never by a path of a repository. No project keeps a copy.
 
 - `created_at` and `last_modified` are ISO 8601 date-time strings in UTC (`format: date-time`).
 - `container_state` is a Docker state: `running`, `exited`, `restarting`, `paused`, `created` or `dead`. It is `missing` when no container exists. The Docker state `removing` is `exited`.
@@ -724,7 +693,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - **DESIGN-OI-04** — Not verified: OpenCode 2.4.2 changes the permission rules of an existing session with `PATCH /api/session/{id}` and `permissions`, and `GET /api/session/{id}` gives them. The fake OpenCode of the tests assumes it. No OpenCode server was available for this change. If OpenCode does not apply the rules, the provider refuses each existing chat that does not have the rules of the session with `400` `unsupported_tools` (section 6.2.1). A new chat is not affected.
 - **DESIGN-OI-05** — Not verified: OpenCode 2.4.2 starts a new chat for a prompt `/clear`. The provider `opencode` does not see such a change and gives no event `chat` for it.
 - **DESIGN-OI-06** — Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
-- **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
+- **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-08** — No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-10** — Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
 
