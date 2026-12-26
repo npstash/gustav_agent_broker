@@ -1,6 +1,8 @@
 # Architecture Decision Log (ADL)
 
-The log of the decisions that change the design. Write one line for each decision.
+**SDD template version:** 2
+
+## Log
 
 The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of the earlier repository at the time of the decision. This repository did not exist then.
 
