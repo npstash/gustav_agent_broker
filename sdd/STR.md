@@ -6,7 +6,7 @@
 
 | Item | Value |
 | --- | --- |
-| Commit | ab387d33242fdc56e571f4e1f96f8050073cd3c9 |
+| Commit | c6b3892920ba88c7693b15d14c78af6890311883 |
 | Version of gustav-agent-broker-service | 0.1.4 |
 | Version of gustav-agent-broker-client | 0.1.2 |
 | Date of the test run | 2026-12-26 |
