@@ -14,7 +14,7 @@
 ### 1.1 Design constraints
 
 - **DC-01** — The broker keeps no state on disk. A restart of the broker loses no data.
-- **DC-02** — The broker and the agents are containers in the Docker network `gustav`. They use HTTP with no TLS and publish no port. The broker and the clients reach each other by container name.
+- **DC-02** — The container of the broker is in the Docker networks `gustav` and `agents`. The agents are containers in `agents`. The broker, its clients and the agents reach each other by container name. The broker calls each agent with HTTP.
 - **DC-03** — The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
 
 ### 1.2 PRD map
@@ -23,9 +23,12 @@
 | --- | --- |
 | D-01 | 5.1, 6.1.1, 6.1.2, 6.2.1 |
 | D-02 | 6.1.1 |
+| D-03 | 3, 8.3, 8.4, 9 |
+| D-04 | 6.2.2, 9 |
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
 | C-03 | 6.1.3 |
+| C-04 | 6.1.1, 8.4, 9 |
 | DC-01 | 6.2.1, 8.1 |
 | DC-02 | 3, 4, 6.1.2, 8.3, 9 |
 | DC-03 | 6.2.2, 9, KF-02 |
@@ -668,7 +671,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
 - A restart of the container does not update the code. A new release and `deploy.sh` do.
 - `compose.yaml` of this project defines the container `gustav_agent_broker`, with the restart policy `unless-stopped`. It holds no value of a host.
-- The container joins the network key `gustav` with the name `gustav`. Each gustav project uses this key and this name. The first project that starts makes the network. The others use it. Compose shows a warning for a network of another project.
+- The container joins the Docker networks `gustav` and `agents` (DC-02). It publishes no port (C-04).
 - Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
