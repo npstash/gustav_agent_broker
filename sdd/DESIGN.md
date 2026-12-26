@@ -6,20 +6,15 @@
 
 - **Agent:** a coding agent that the broker serves, e.g. the Claude server or OpenCode.
 - **Agent API:** the API that an agent implements to work with the broker with no adapter.
-- **Agent API contract:** the message schema and the operations of the agent API.
 - **Agent stream:** the SSE stream of one agent with its lifecycle notices and its log lines.
 - **Broker:** the broker service. It passes each call of a client to the agent, passes the events back, and controls the container of each agent.
 - **Broker API:** the HTTP API of the broker for the clients.
 - **Broker stream:** the SSE stream of the broker for all agents. It gives the lifecycle notices and the log lines of the agents.
 - **Chat:** a stored chat of one user in one workspace.
-- **Client:** a program that sends commands to an agent and reads the events.
 - **Client ID:** the ID that a client gives when it creates a session. The session keeps it.
 - **Client stream:** a stream that a client reads from the broker.
-- **Contract suite:** the test cases of an API. An implementation of the API runs them against its own code.
-- **Credential daemon:** the credential daemon of maya-creds on the host. It gives the secrets of the granted vault through a socket.
 - **Current chat:** the chat in which the next command of a session runs. A session has exactly one current chat.
 - **Hold:** a session holds the chat that was its current chat when the agent keeps the chat for the session after a change.
-- **hostops:** the host operation service of the host. It inspects, starts, stops and restarts the granted containers and sends their events.
 - **Instructions:** a text of the client for the agent in one session, e.g. how to answer a spoken command.
 - **Local file:** the file `local.yaml` of the configuration folder of a host. It changes default values of the configuration.
 - **Provider:** the interface of the broker to one kind of agent.
@@ -27,10 +22,9 @@
 - **Session stream:** the SSE stream of the events of one session.
 - **Tool policy:** the tools that an agent can use in a session: a list of allowed tools, or each tool of the agent, and a list of denied tools.
 - **Turn:** the work of an agent on one command, or on a task that the agent starts itself, until its result.
-- **Upstream stream:** the stream that the broker opens at an agent for one client stream.
+- **Upstream stream:** a stream that the broker reads from an agent: one session stream for each client session stream, and one agent stream for each agent.
 - **User:** a person that a client works for. The client names the user with a user ID.
 - **User root:** the folder of one user at an agent: `<workspace root of the agent>/<user>`.
-- **Verified fake:** a fake of an API that passes the contract suite of the API.
 - **Workspace:** a folder of one user at an agent. Each chat belongs to one workspace.
 
 ## 1. Constraints
@@ -272,6 +266,7 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 - When a client closes its stream, the broker closes the upstream stream.
 - Each client stream has a send queue of STREAM_QUEUE_LIMIT (100) events. When an event comes and the queue is full, the broker treats the link as broken. It closes the client stream and its upstream stream.
 - The broker does not pass an event of an agent that does not agree with the schema.
+- The broker drops no other event of a client stream that stays open: the stream gets each event in order.
 
 **Text language.** The broker gives the language of each free text of an agent, for each agent. One mechanism applies to all agents. The free texts are the `message` of a `reply`, the `text` of a `notice` of each kind, and the `text` of a `status` of each kind. An `activity` text can hold words of the agent. A `log` has no language.
 

@@ -9,7 +9,6 @@
 - **Agent API contract:** the message schema and the operations of the agent API.
 - **Broker:** the broker service. It passes each call of a client to the agent, passes the events back, and controls the container of each agent.
 - **Chat:** a stored chat of one user in one workspace.
-- **Client:** a program that sends commands to an agent and reads the events.
 - **Current chat:** the chat in which the next command of a session runs. A session has exactly one current chat.
 - **Session:** the work of one client and one user with one agent. A session has one current chat. The client can change the current chat of a session.
 - **User:** a person that a client works for. The client names the user with a user ID.

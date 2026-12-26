@@ -27,8 +27,8 @@ case "${1:-}" in
         done
         echo "Line coverage of the project:"
         "$python" -m coverage report || status=1
-        "$python" -m coverage html --directory="$cov/html" --quiet
-        "$python" -m coverage json -o "$cov/coverage.json" --quiet
+        "$python" -m coverage html --directory="$cov/html" --quiet || status=1
+        "$python" -m coverage json -o "$cov/coverage.json" --quiet || status=1
         exit "$status"
         ;;
     *)
