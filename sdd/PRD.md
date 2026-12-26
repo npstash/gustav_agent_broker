@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — Agent Broker
 
-**SDD template version:** 2
+**SDD template version:** 2/Service
 
 ## Terms
 

@@ -4,28 +4,10 @@
 
 ## Terms
 
-- **Agent:** a coding agent that the broker serves, e.g. the Claude server or OpenCode.
-- **Agent API:** the API that an agent implements to work with the broker with no adapter.
-- **Agent stream:** the SSE stream of one agent with its lifecycle notices and its log lines.
-- **Broker:** the broker service. It passes each call of a client to the agent, passes the events back, and controls the container of each agent.
-- **Broker API:** the HTTP API of the broker for the clients.
-- **Broker stream:** the SSE stream of the broker for all agents. It gives the lifecycle notices and the log lines of the agents.
-- **Chat:** a stored chat of one user in one workspace.
 - **Client ID:** the ID that a client gives when it creates a session. The session keeps it.
 - **Client stream:** a stream that a client reads from the broker.
-- **Current chat:** the chat in which the next command of a session runs. A session has exactly one current chat.
-- **Hold:** a session holds the chat that was its current chat when the agent keeps the chat for the session after a change.
-- **Instructions:** a text of the client for the agent in one session, e.g. how to answer a spoken command.
-- **Local file:** the file `local.yaml` of the configuration folder of a host. It changes default values of the configuration.
-- **Provider:** the interface of the broker to one kind of agent.
-- **Session:** the work of one client and one user with one agent. A session has one current chat. The client can change the current chat of a session.
-- **Session stream:** the SSE stream of the events of one session.
-- **Tool policy:** the tools that an agent can use in a session: a list of allowed tools, or each tool of the agent, and a list of denied tools.
 - **Turn:** the work of an agent on one command, or on a task that the agent starts itself, until its result.
 - **Upstream stream:** a stream that the broker reads from an agent: one session stream for each client session stream, and one agent stream for each agent.
-- **User:** a person that a client works for. The client names the user with a user ID.
-- **User root:** the folder of one user at an agent: `<workspace root of the agent>/<user>`.
-- **Workspace:** a folder of one user at an agent. Each chat belongs to one workspace.
 
 ## 1. Constraints
 
@@ -35,10 +17,12 @@
 - **DC-02** — The broker and the agents are containers in the Docker network `gustav`. They use HTTP with no TLS and publish no port. The broker and the clients reach each other by container name.
 - **DC-03** — The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
 
-### 1.2 Constraint map
+### 1.2 PRD map
 
-| Constraint | DESIGN items |
+| Entry | DESIGN items |
 | --- | --- |
+| D-01 | 5.1, 6.1.1, 6.1.2, 6.2.1 |
+| D-02 | 6.1.1 |
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
 | C-03 | 6.1.3 |
@@ -285,7 +269,7 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 **Test doubles.** The package `gustav_agent_broker_client.testing` of the wheel has the verified fake of this API (`FakeBroker`) and its contract suite (`run_broker_contract`).
 
 - The fake runs on 127.0.0.1 with HTTP.
-- A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
+- A client uses the fake in its tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
 - `run_broker_contract` has the parameter `skip`: the names of cases that do not apply to an agent, e.g. `clear_gives_a_new_chat` for the provider `opencode`.
 - The tests of the client library run the contract suite against the fake. The tests of the broker service run it against the broker.
 
@@ -463,7 +447,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 
 #### 6.2.2 Container control
 
-The container control sends each operation to hostops (project gustav_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `gustav-hostops-client` (0.0.1, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of gustav_hostops defines it.
+The container control sends each operation to hostops (project gustav_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `gustav-hostops-client` (0.0.2, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of gustav_hostops defines it.
 
 | Operation | Method of hostops |
 | --- | --- |
@@ -606,32 +590,7 @@ sequenceDiagram
 
 ### 8.2 Message schemas
 
-`messages.schema.json` in this repository is the contract (JSON Schema, draft 2020-12). It comes from the schema of the earlier API of the Claude server. It is package data of the client wheel. Each client and each agent reads it from the installed package with `importlib.resources`, never by a path of a repository. No project keeps a copy.
-
-Changes against the schema of the earlier API of the Claude server:
-
-| Message | Change |
-| --- | --- |
-| `SessionCreateRequest` | New: `client`, `user`, and the first chat: `chat`, or a new chat with `workspace`, `model`, `effort`, `force` (`oneOf`). |
-| `Session` | New: `id`, `agent`, `client`, `user`, `state`, `tools`, and `chat`: the current chat as a `Chat`. |
-| `Chat`, `ChatList` | New. `Chat`: `id`, `agent`, `user`, `workspace`, `workspace_path`, `model`, `effort`, `title` (string or null), `created_at`, `last_modified`, `session` (string or null). `ChatList`: a list of `Chat`. |
-| `ChatSelectRequest` | New: `chat`, or a new chat with `workspace`, `model`, `effort`, `force` (`oneOf`). |
-| `UserId` | New: 1 to USER_ID_MAX (32) characters of `a-z`, `0-9`, `_`, `-`. |
-| `ChatEvent`, `AgentApiChatEvent` | New: the event `chat` with `session` and `chat` (a `Chat`). `ChatEvent` requires `agent`. |
-| `SessionList` | New: a list of `Session`. |
-| `AgentList`, `AgentResult`, `AgentStatus` | New. `AgentList`: `name`, `provider`, `container_state`, `agent_state` and `version` of each agent. `AgentResult`: `agent`, `container_state`. `AgentStatus`: `uptime_s`, `version`, `open_sessions`. `AgentStatus` replaces `ServerStatus`. |
-| `StateEvent`, `StatusEvent`, `ReplyEvent`, `NoticeEvent` | New required fields `agent` and `session` in the events of a session stream. |
-| `NoticeEvent`, `LogEvent` of the broker stream | New required field `agent`. |
-| `StatusEvent`, `AgentApiStatusEvent` | New: the kind `retry` with `attempt` and `retry_at`, and the field `language`: required in `StatusEvent`, optional in `AgentApiStatusEvent`. |
-| `NoticeEvent`, `AgentApiNoticeEvent` | New: the kind `background_result`, and the field `language`: required in `NoticeEvent`, optional in `AgentApiNoticeEvent`. |
-| `AgentApiStateEvent`, `AgentApiStatusEvent`, `AgentApiReplyEvent`, `AgentApiNoticeEvent`, `AgentApiLogEvent` | New: the events of the agent API. The field `agent` is optional. |
-| `AgentApiReplyEvent`, `ReplyEvent` | `AgentApiReplyEvent` has no `language`. `ReplyEvent` has its own definition, with `agent` and `language` required. |
-| `ErrorResponse` | New error values: `workspace_not_found`, `agent_unavailable`. |
-| `RestartResult`, `ServerStatus` | Removed. |
-| `SessionCreateRequest` | New: `tools` (`ToolPolicy`), `instructions`. |
-| `ToolPolicy`, `SessionSettingsRequest`, `ModelList`, `EffortList` | New: see "Session settings" in section 6.1.1. `model` and `effort` of `SessionSettingsRequest` change the current chat. |
-| `ErrorResponse` | New error values: `invalid_setting`, `unsupported_tools`, `chat_in_use`. |
-| `CommandRequest`, `CommandAccepted`, `Config*`, `SessionResult`, `SessionState`, `Language` | No change. |
+`messages.schema.json` in this repository is the contract (JSON Schema, draft 2020-12). It is package data of the client wheel. Each client and each agent reads it from the installed package with `importlib.resources`, never by a path of a repository. No project keeps a copy.
 
 - `created_at` and `last_modified` are ISO 8601 date-time strings in UTC (`format: date-time`).
 - `container_state` is a Docker state: `running`, `exited`, `restarting`, `paused`, `created` or `dead`. It is `missing` when no container exists. The Docker state `removing` is `exited`.
@@ -721,7 +680,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
 | cryptography | Broker service | A dependency of maya-creds |
-| hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.1 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
+| hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.2 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-creds-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | lingua-language-detector | Broker service | Language of the free texts of each agent |
@@ -734,7 +693,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - **DESIGN-OI-04** — Not verified: OpenCode 2.4.2 changes the permission rules of an existing session with `PATCH /api/session/{id}` and `permissions`, and `GET /api/session/{id}` gives them. The fake OpenCode of the tests assumes it. No OpenCode server was available for this change. If OpenCode does not apply the rules, the provider refuses each existing chat that does not have the rules of the session with `400` `unsupported_tools` (section 6.2.1). A new chat is not affected.
 - **DESIGN-OI-05** — Not verified: OpenCode 2.4.2 starts a new chat for a prompt `/clear`. The provider `opencode` does not see such a change and gives no event `chat` for it.
 - **DESIGN-OI-06** — Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
-- **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
+- **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-08** — No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-10** — Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
 
