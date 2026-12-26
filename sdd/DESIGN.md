@@ -2,6 +2,31 @@
 
 **SDD template version:** 2
 
+## Terms
+
+- **Agent:** a coding agent that the broker serves, e.g. the Claude server or OpenCode.
+- **Agent API:** the API that an agent implements to work with the broker with no adapter.
+- **Agent stream:** the SSE stream of one agent with its lifecycle notices and its log lines.
+- **Broker:** the broker service. It passes each call of a client to the agent, passes the events back, and controls the container of each agent.
+- **Broker API:** the HTTP API of the broker for the clients.
+- **Broker stream:** the SSE stream of the broker for all agents. It gives the lifecycle notices and the log lines of the agents.
+- **Chat:** a stored chat of one user in one workspace.
+- **Client ID:** the ID that a client gives when it creates a session. The session keeps it.
+- **Client stream:** a stream that a client reads from the broker.
+- **Current chat:** the chat in which the next command of a session runs. A session has exactly one current chat.
+- **Hold:** a session holds the chat that was its current chat when the agent keeps the chat for the session after a change.
+- **Instructions:** a text of the client for the agent in one session, e.g. how to answer a spoken command.
+- **Local file:** the file `local.yaml` of the configuration folder of a host. It changes default values of the configuration.
+- **Provider:** the interface of the broker to one kind of agent.
+- **Session:** the work of one client and one user with one agent. A session has one current chat. The client can change the current chat of a session.
+- **Session stream:** the SSE stream of the events of one session.
+- **Tool policy:** the tools that an agent can use in a session: a list of allowed tools, or each tool of the agent, and a list of denied tools.
+- **Turn:** the work of an agent on one command, or on a task that the agent starts itself, until its result.
+- **Upstream stream:** a stream that the broker reads from an agent: one session stream for each client session stream, and one agent stream for each agent.
+- **User:** a person that a client works for. The client names the user with a user ID.
+- **User root:** the folder of one user at an agent: `<workspace root of the agent>/<user>`.
+- **Workspace:** a folder of one user at an agent. Each chat belongs to one workspace.
+
 ## 1. Constraints
 
 ### 1.1 Design constraints
@@ -16,7 +41,7 @@
 | --- | --- |
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
-| C-03 | 6.1.3, KF-03 |
+| C-03 | 6.1.3 |
 | DC-01 | 6.2.1, 8.1 |
 | DC-02 | 3, 4, 6.1.2, 8.3, 9 |
 | DC-03 | 6.2.2, 9, KF-02 |
@@ -174,7 +199,7 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 - The agent rejects a nested path, a path with `..`, and a name with a first `.` or a control character (`400` `bad_request`). The agent does not remove or trim a character of a name: e.g. `x/` gives `400`.
 - The design of each agent tells if it detects a symbolic link. The provider `opencode` does not detect one (section 6.2.1).
 - With `force`, the agent creates the user root and the workspace folder if they do not exist.
-- The chats of a user are the chats in the workspaces below the user root. A chat in another folder, e.g. a chat of an earlier version directly below the workspace root, is no chat of a user. No list gives it.
+- The chats of a user are the chats in the workspaces below the user root. A chat in another folder is no chat of a user. No list gives it.
 - `Chat` gives `workspace` (the relative form, e.g. `x`) and `workspace_path` (the path that the agent uses).
 - No part translates paths in a chat. The chat uses the paths of the agent.
 
@@ -238,9 +263,10 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 - After that, a stream carries only live events.
 - Several streams can read one session. Each one gets each event.
 - When the broker loses the upstream stream of a session, it closes the client stream. The client connects again.
+- When a client closes its stream, the broker closes the upstream stream.
 - Each client stream has a send queue of STREAM_QUEUE_LIMIT (100) events. When an event comes and the queue is full, the broker treats the link as broken. It closes the client stream and its upstream stream.
-- The broker drops no event silently. It writes the number of lost events of a closed stream to its log.
-- The broker does not pass an event of an agent that does not agree with the schema. It writes a WARNING to its log.
+- The broker does not pass an event of an agent that does not agree with the schema.
+- The broker drops no other event of a client stream that stays open: the stream gets each event in order.
 
 **Text language.** The broker gives the language of each free text of an agent, for each agent. One mechanism applies to all agents. The free texts are the `message` of a `reply`, the `text` of a `notice` of each kind, and the `text` of a `status` of each kind. An `activity` text can hold words of the agent. A `log` has no language.
 
@@ -262,6 +288,10 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 - A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
 - `run_broker_contract` has the parameter `skip`: the names of cases that do not apply to an agent, e.g. `clear_gives_a_new_chat` for the provider `opencode`.
 - The tests of the client library run the contract suite against the fake. The tests of the broker service run it against the broker.
+
+##### Known limits
+
+- The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
 
 #### 6.1.2 Agent API
 
@@ -332,9 +362,10 @@ Rules for an agent:
 | --- | --- |
 | `run.sh` | Component broker_service. Runs the broker service in the foreground until SIGTERM or SIGINT. |
 | `run.sh test` | Each component. Installs the test dependencies and runs the type check (mypy, strict) and the tests. |
+| `run.sh test` | Root of the project. Runs `run.sh test` of each component. Then it writes one report with the line coverage of all runs into `.local_assets/coverage/` of the project. |
 | `prepare.sh [--dry-run] [--override FILE]` | Host, in the deploy bundle: makes the configuration folder and the deploy folder with `compose.yaml` and `.env`. With `--override FILE`: the override, the service user and the grants files (section 9). |
 
-Each `run.sh` keeps its venv in `.local_assets/venv` of its component.
+The `run.sh` of a component keeps its venv in `.local_assets/venv` of the component.
 
 ### 6.2 Component interfaces
 
@@ -391,7 +422,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - The provider keeps in memory the time of the last background result that a stream got, for each chat. The replay does not give a background result again that a stream got.
 - `GET /api/experimental/session/{id}/log?follow=true` gives no live events in OpenCode 2.2.7. The provider does not use it.
 - A turn can end with no text, e.g. a model that gives only reasoning: the reply is empty.
-- The folder of the user roots is OPENCODE_WORKSPACE_ROOT (`/home/opencode/workspace`). OpenCode accepts a session in a folder that does not exist, but its prompts then give `404`. So the provider checks the folder of a new chat with the API of OpenCode: a missing folder gives `404` `workspace_not_found`. With `force`, the provider makes it first with a shell command of OpenCode, as the user of the container. A folder that is still missing after FOLDER_WAIT (5 s) gives `404` `workspace_not_found`, and the log gets the start of the output of the command. The provider needs no Docker.
+- The folder of the user roots is OPENCODE_WORKSPACE_ROOT (`/home/opencode/workspace`). OpenCode accepts a session in a folder that does not exist, but its prompts then give `404`. So the provider checks the folder of a new chat with the API of OpenCode: a missing folder gives `404` `workspace_not_found`. With `force`, the provider makes it first with a shell command of OpenCode, as the user of the container. A folder that is still missing after FOLDER_WAIT (5 s) gives `404` `workspace_not_found`. The provider needs no Docker.
 - A workspace is one folder directly below the user root. An empty name, a name with `/`, a first `.` or a control character gives `400` `bad_request`.
 - The provider follows the session states and the failures of section 6.1.1. It gives no `stopped`: OpenCode continues each session.
 - The provider gives the event `chat` only for a change by a client. It has no failed resume, and it does not see a `/clear` (DESIGN-OI-05).
@@ -400,9 +431,9 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - A select and a deletion of a chat accept only a chat in the folder of a user, and no child session of OpenCode (`parentID`): else `404` `not_found`.
 - The provider checks only the names of the folders of the user and of the workspace. It does not detect a symbolic link at the level of the user root or of the workspace (DESIGN-OI-07).
 - A list of OpenCode with more than PAGE_COUNT_MAX (100) pages gives `503` `agent_unavailable`.
-- A list leaves out a chat or a session that does not agree with the schema, with a WARNING in the log.
+- A list leaves out a chat or a session that does not agree with the schema.
 - The running command of a chat ends when the chat becomes the current chat of another session or no session. A stream of a `working` chat takes the command ID from the context only if it is the last command of the session.
-- A failed write of `last_command` after an accepted prompt does not refuse the command. The provider keeps the ID in memory and writes a WARNING.
+- A failed write of `last_command` after an accepted prompt does not refuse the command. The provider keeps the ID in memory.
 
 **Session data.** The metadata of the current chat holds the data of the session in `metadata.session`: `id`, `client`, `user`, `tools`, `instructions` (if the client gave them), `instructions_sent`, `last_command` and `selected_at` (the time in ms when the chat became the current chat).
 
@@ -410,10 +441,9 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - A list replaces the index only if no change started, ended or wrote the index during the list: an older snapshot never replaces a newer change.
 - The decision about the session of a chat (select, deletion) uses the metadata of the chat, read under the lock of the changes.
 - A change of the chat writes the new chat first, then removes the data from the chat before. After a failure between the two writes, two chats can have the data of one session. The chat with the later `selected_at` is the current chat.
-- If the second write fails, the change is done: the session has the new chat, the streams follow it, and the answer is `200`. The log gets a WARNING. The next change removes the old data.
+- If the second write fails, the change is done: the session has the new chat, the streams follow it, and the answer is `200`. The next change removes the old data.
 - The deletion of a session removes its data from each chat that has it. The provider keeps the IDs of deleted sessions in memory while a chat still has their data, e.g. after a failed write. Such a chat never makes the session again, and the next change removes the data.
 - A change of the chat, a new session with an existing chat and the deletion of a session run to their end also if the client goes away during the request. So the streams always follow the index.
-- A chat whose old session data cannot be removed gives one WARNING in the log until the removal works.
 - To remove the data, the provider writes `metadata.session` `null`: this works if OpenCode replaces the metadata and if it merges it (DESIGN-OI-06).
 - A chat with no valid `metadata.session` has `session` `null`.
 
@@ -497,15 +527,6 @@ sequenceDiagram
     S->>B: GET /agents/a/sessions/s/events (again, until it works)
     B-->>S: state
 ```
-
-### KF-03 — Change of session in a client
-
-- **Story, requirements or operations:** none
-
-1. The program makes a new session client for the new session.
-2. The new session client opens its stream and gets the `state`.
-3. The old session client stays until it expects no more events, or until the timeout of the program.
-4. The program closes the old session client. The broker closes the upstream stream.
 
 ### KF-04 — Change of the current chat
 
@@ -665,7 +686,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | --- | --- | --- | --- |
 | API login | `username` and `password` | `GUSTAV_AGENT_BROKER_API_USERNAME`, `GUSTAV_AGENT_BROKER_API_PASSWORD` | Broker service |
 | OpenCode password | `password` | `GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD` | Provider `opencode` |
-| Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Only the agent `claude` (provider `agent_api`) gets it: HTTP basic authentication in each request to the agent. A `401` of the agent gives `503` `agent_unavailable` and a WARNING in the log |
+| Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Only the agent `claude` (provider `agent_api`) gets it: HTTP basic authentication in each request to the agent. A `401` of the agent gives `503` `agent_unavailable` |
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
@@ -692,7 +713,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
-- The service writes its log lines to the standard error output. The first line gives the version: the commit, its date and its subject. The image gives them in `GUSTAV_AGENT_BROKER_COMMIT`, `GUSTAV_AGENT_BROKER_COMMIT_DATE` and `GUSTAV_AGENT_BROKER_COMMIT_SUBJECT`.
+- The service writes its log lines to the standard error output. The image gives the commit, its date and its subject in `GUSTAV_AGENT_BROKER_COMMIT`, `GUSTAV_AGENT_BROKER_COMMIT_DATE` and `GUSTAV_AGENT_BROKER_COMMIT_SUBJECT`.
 - First start on a host: put the secrets into the vault, or into the env file. Then deploy the release with `deploy.sh`.
 
 | Dependency | Container | Use |
@@ -715,7 +736,6 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - **DESIGN-OI-06** — Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
 - **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. This gap exists at the level of the workspace since 20261117-05. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-08** — No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
-- **DESIGN-OI-09** — The chats of earlier versions directly below the workspace root are not chats of a user. No list gives them.
 - **DESIGN-OI-10** — Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
 
 ## 11. Default values
