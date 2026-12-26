@@ -19,7 +19,7 @@
 - The broker service. A client selects an agent and a session in each call. The broker passes the call to the agent, passes the events back, and controls the container of each agent.
 - The client library for the client programs.
 - The agent API contract. An agent that implements it needs no adapter.
-- The agents Claude server and OpenCode.
+- The support of two agents: Claude server and OpenCode.
 
 ### Out of scope (non-goals)
 
