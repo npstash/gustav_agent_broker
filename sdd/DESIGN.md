@@ -445,14 +445,12 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - The tool names are the action names of OpenCode, e.g. `webfetch`, `websearch`, `shell`, `edit`.
 - A new chat gets the rules of the tool policy when OpenCode makes it. Each tool policy works for a new chat.
 - An existing chat that becomes the current chat of a session gets the rules of the tool policy of the session: `PATCH /api/session/{chat}` with `permissions`. A chat with exactly these rules needs no change. The provider reads the chat again. If the chat does not have exactly these rules, or OpenCode refuses the change with `400`, the provider refuses the chat with `400` `unsupported_tools` and the session keeps its current chat.
-- Verified on the target host: a session that denies each action calls no tool; a session that allows `webfetch` and `websearch` calls the web search.
 
 ##### Known limits
 
-- The provider checks only the names of the folders of the user and of the workspace. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. The limit stays until each user has an own container (DESIGN-OI-08).
-- The `409` of OpenCode for a prompt with a repeated ID is not verified.
-- The change of the permission rules of an existing chat with `PATCH /api/session/{chat}` is not verified with OpenCode 2.4.2.
-- It is not verified that OpenCode 2.4.2 starts a new chat for a prompt `/clear`.
+- The provider checks only the names of the folders of the user and of the workspace. It does not detect a symbolic link at these levels, and such a link can point outside the user root (DESIGN-OI-08).
+- For a repeated command ID that is not `last_command`, the provider relies on the `409` of OpenCode.
+- The provider relies on OpenCode to apply the permission rules that `GET /api/session/{chat}` gives for an existing chat.
 
 #### 6.2.2 Container control
 

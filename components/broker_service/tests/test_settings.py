@@ -54,26 +54,30 @@ def test_unknown_provider_is_a_start_error(tmp_path: Path) -> None:
     with pytest.raises(cfg.ConfigError, match="unknown provider"):
         settings.load(local_path=local)
     with pytest.raises(cfg.ConfigError, match="unknown provider"):
-        router.build(settings=Settings(agents=(AgentSettings("a", "other", "http://x", "c"),)),
+        router.build(settings=Settings(agents=(AgentSettings(name="a", provider="other", url="http://x",
+                                                             container="c"),)),
                      factories=router.factories(opencode_password="example-password"))
 
 
 def test_enabled_agent_without_the_password_of_its_provider_is_a_start_error() -> None:
-    conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),
-                            AgentSettings("opencode", "opencode", "http://127.0.0.1:2", "c2")))
+    conf = Settings(agents=(
+        AgentSettings(name="claude", provider="agent_api", url="http://127.0.0.1:1", container="c1"),
+        AgentSettings(name="opencode", provider="opencode", url="http://127.0.0.1:2", container="c2")))
     with pytest.raises(cfg.ConfigError, match="the agent opencode needs the password of OpenCode"):
         router.build(settings=conf, factories=router.factories(opencode_password=""))
 
 
 def test_enabled_agent_with_a_provider_that_is_not_implemented_is_a_start_error() -> None:
-    conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),))
+    conf = Settings(agents=(
+        AgentSettings(name="claude", provider="agent_api", url="http://127.0.0.1:1", container="c1"),))
     with pytest.raises(cfg.ConfigError, match="the provider agent_api of the agent claude is not implemented"):
         router.build(settings=conf, factories={})
 
 
 def test_enabled_agents_with_their_secrets_are_in_the_router() -> None:
-    conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),
-                            AgentSettings("opencode", "opencode", "http://127.0.0.1:2", "c2")))
+    conf = Settings(agents=(
+        AgentSettings(name="claude", provider="agent_api", url="http://127.0.0.1:1", container="c1"),
+        AgentSettings(name="opencode", provider="opencode", url="http://127.0.0.1:2", container="c2")))
     built = router.build(settings=conf, factories=router.factories(opencode_password="example-password"))
     assert [e.name for e in built.entries] == ["claude", "opencode"]
     assert isinstance(built.entries[0].provider, AgentApiProvider)

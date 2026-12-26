@@ -77,7 +77,8 @@ def test_broker_is_not_made_without_the_opencode_password(store: CredentialStore
     ref = dataclasses.replace(CREDENTIALS.secrets[SecretName.OPENCODE_PASSWORD], key="no_such_key")
     creds = dataclasses.replace(CREDENTIALS, secrets={**CREDENTIALS.secrets, SecretName.OPENCODE_PASSWORD: ref})
     conf = dataclasses.replace(
-        settings_for(FakeAgent()), credentials=creds,
-        agents=(AgentSettings("opencode", "opencode", "http://127.0.0.1:1", "opencode", enabled=enabled),))
+        settings_for(agent=FakeAgent()), credentials=creds,
+        agents=(AgentSettings(name="opencode", provider="opencode", url="http://127.0.0.1:1", container="opencode",
+                              enabled=enabled),))
     with pytest.raises(SecretNotFoundError):
-        Broker(conf, store, docker=engine(host=DockerHost()))
+        Broker(conf=conf, store=store, docker=engine(host=DockerHost()))
