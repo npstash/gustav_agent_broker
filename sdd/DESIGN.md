@@ -412,11 +412,10 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - The folder of the user roots is OPENCODE_WORKSPACE_ROOT (`/home/opencode/workspace`). OpenCode accepts a session in a folder that does not exist, but its prompts then give `404`. So the provider checks the folder of a new chat with the API of OpenCode: a missing folder gives `404` `workspace_not_found`. With `force`, the provider makes it first with a shell command of OpenCode, as the user of the container. A folder that is still missing after FOLDER_WAIT (5 s) gives `404` `workspace_not_found`. The provider needs no Docker.
 - A workspace is one folder directly below the user root. An empty name, a name with `/`, a first `.` or a control character gives `400` `bad_request`.
 - The provider follows the session states and the failures of section 6.1.1. It gives no `stopped`: OpenCode continues each session.
-- The provider gives the event `chat` only for a change by a client. It has no failed resume, and it does not see a `/clear` (DESIGN-OI-05).
+- The provider gives the event `chat` only for a change by a client. It has no failed resume, and it does not see a `/clear`.
 - The provider makes one change of the sessions and the chats at a time: a new session, a change of the chat, a change of the settings, a command, the deletion of a session or of a chat.
 - The provider holds no chat before (section 6.1.1, "Sessions and chats"): no session uses a chat that a list gives with `session` `null`.
 - A select and a deletion of a chat accept only a chat in the folder of a user, and no child session of OpenCode (`parentID`): else `404` `not_found`.
-- The provider checks only the names of the folders of the user and of the workspace. It does not detect a symbolic link at the level of the user root or of the workspace (DESIGN-OI-07).
 - A list of OpenCode with more than PAGE_COUNT_MAX (100) pages gives `503` `agent_unavailable`.
 - A list leaves out a chat or a session that does not agree with the schema.
 - The running command of a chat ends when the chat becomes the current chat of another session or no session. A stream of a `working` chat takes the command ID from the context only if it is the last command of the session.
@@ -431,7 +430,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - If the second write fails, the change is done: the session has the new chat, the streams follow it, and the answer is `200`. The next change removes the old data.
 - The deletion of a session removes its data from each chat that has it. The provider keeps the IDs of deleted sessions in memory while a chat still has their data, e.g. after a failed write. Such a chat never makes the session again, and the next change removes the data.
 - A change of the chat, a new session with an existing chat and the deletion of a session run to their end also if the client goes away during the request. So the streams always follow the index.
-- To remove the data, the provider writes `metadata.session` `null`: this works if OpenCode replaces the metadata and if it merges it (DESIGN-OI-06).
+- To remove the data, the provider writes `metadata.session` `null`: this works if OpenCode replaces the metadata and if it merges it.
 - A chat with no valid `metadata.session` has `session` `null`.
 
 **Tools.** OpenCode keeps permission rules for each session. The last rule that matches wins, and the rules of a session come after the rules of the agent. The provider makes the rules of a tool policy:
@@ -445,8 +444,15 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - Each session also denies `read` of `*.env` and `*.env.*`. OpenCode asks a person before such a read, and a broker session has no person.
 - The tool names are the action names of OpenCode, e.g. `webfetch`, `websearch`, `shell`, `edit`.
 - A new chat gets the rules of the tool policy when OpenCode makes it. Each tool policy works for a new chat.
-- An existing chat that becomes the current chat of a session gets the rules of the tool policy of the session: `PATCH /api/session/{chat}` with `permissions`. A chat with exactly these rules needs no change. The provider reads the chat again. If the chat does not have exactly these rules, or OpenCode refuses the change with `400`, the provider refuses the chat with `400` `unsupported_tools` and the session keeps its current chat. Not verified (DESIGN-OI-04).
+- An existing chat that becomes the current chat of a session gets the rules of the tool policy of the session: `PATCH /api/session/{chat}` with `permissions`. A chat with exactly these rules needs no change. The provider reads the chat again. If the chat does not have exactly these rules, or OpenCode refuses the change with `400`, the provider refuses the chat with `400` `unsupported_tools` and the session keeps its current chat.
 - Verified on the target host: a session that denies each action calls no tool; a session that allows `webfetch` and `websearch` calls the web search.
+
+##### Known limits
+
+- The provider checks only the names of the folders of the user and of the workspace. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. The limit stays until each user has an own container (DESIGN-OI-08).
+- The `409` of OpenCode for a prompt with a repeated ID is not verified.
+- The change of the permission rules of an existing chat with `PATCH /api/session/{chat}` is not verified with OpenCode 2.4.2.
+- It is not verified that OpenCode 2.4.2 starts a new chat for a prompt `/clear`.
 
 #### 6.2.2 Container control
 
@@ -690,15 +696,8 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 
 ## 10. Open issues
 
-- **DESIGN-OI-01** — Not verified: the answers of `POST /api/shell` and `GET /api/shell/{id}` of OpenCode 2.4.2 have the ID in `data.id` and the end in `data.status`, `data.state` or `data.exitCode`. If not, the provider waits FOLDER_WAIT (5 s) or until the folder exists ([#5](https://github.com/npstash/gustav_agent_broker/issues/5)).
 - **DESIGN-OI-02** — The configuration values of OpenCode that `GET` and `PUT /agents/opencode/config` give ([#4](https://github.com/npstash/gustav_agent_broker/issues/4)).
-- **DESIGN-OI-03** — Not verified: OpenCode runs a prompt with a repeated ID only one time ([#7](https://github.com/npstash/gustav_agent_broker/issues/7)).
-- **DESIGN-OI-04** — Not verified: OpenCode 2.4.2 changes the permission rules of an existing session with `PATCH /api/session/{id}` and `permissions`, and `GET /api/session/{id}` gives them. The fake OpenCode of the tests assumes it. No OpenCode server was available for this change. If OpenCode does not apply the rules, the provider refuses each existing chat that does not have the rules of the session with `400` `unsupported_tools` (section 6.2.1). A new chat is not affected.
-- **DESIGN-OI-05** — Not verified: OpenCode 2.4.2 starts a new chat for a prompt `/clear`. The provider `opencode` does not see such a change and gives no event `chat` for it.
-- **DESIGN-OI-06** — Not verified: `PATCH /api/session/{id}` of OpenCode 2.4.2 replaces `metadata`, or merges it with the new keys. The provider writes `metadata.session` `null` to remove the data of a session: this works in both cases. The tests use both.
-- **DESIGN-OI-07** — Accepted security gap: the provider `opencode` checks only the names of the folders. It does not detect a symbolic link at the level of the user root or of the workspace. A link can point outside the user root. The gap stays until each user has an own container ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
 - **DESIGN-OI-08** — No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
-- **DESIGN-OI-10** — Not verified: each operation of the broker with the agent `opencode` behind it. The build, the start, the login, the event stream and a command to the agent `claude` are verified in the target environment ([#9](https://github.com/npstash/gustav_agent_broker/issues/9)).
 
 ## 11. Default values
 
