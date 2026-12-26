@@ -8,12 +8,15 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from docker_host import DockerHost
+from fake_agent import FakeAgent
 from maya_creds import CredentialStore, SecretNotFoundError
-from rig import CREDENTIALS, SECRET_VALUES
+from rig import CREDENTIALS, SECRET_VALUES, engine, settings_for
 
 from gustav_agent_broker_service import app, settings
 from gustav_agent_broker_service import config as cfg
-from gustav_agent_broker_service.settings import SecretName
+from gustav_agent_broker_service.app import Broker
+from gustav_agent_broker_service.settings import AgentSettings, SecretName
 
 LOCAL = f"""\
 credentials:
@@ -67,3 +70,15 @@ def test_missing_secret_raises(store: CredentialStore) -> None:
     creds = dataclasses.replace(CREDENTIALS, secrets={**CREDENTIALS.secrets, SecretName.API_USERNAME: ref})
     with pytest.raises(SecretNotFoundError):
         app.read_secret(store, creds, SecretName.API_USERNAME)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_broker_is_not_made_without_the_opencode_password(store: CredentialStore, enabled: bool) -> None:
+    ref = dataclasses.replace(CREDENTIALS.secrets[SecretName.OPENCODE_PASSWORD], key="no_such_key")
+    creds = dataclasses.replace(CREDENTIALS, secrets={**CREDENTIALS.secrets, SecretName.OPENCODE_PASSWORD: ref})
+    conf = dataclasses.replace(
+        settings_for(agent=FakeAgent()), credentials=creds,
+        agents=(AgentSettings(name="opencode", provider="opencode", url="http://127.0.0.1:1", container="opencode",
+                              enabled=enabled),))
+    with pytest.raises(SecretNotFoundError):
+        Broker(conf=conf, store=store, docker=engine(host=DockerHost()))
