@@ -37,12 +37,15 @@
 
 - **D-01** — Clients use several coding agents through one API.
 - **D-02** — Several clients work in parallel. Several users share one agent.
+- **D-03** — The service holds secrets of other systems. No image, repository file, log or client gets them.
+- **D-04** — A fault in the service container must not give access to the host.
 
 ## 7. Constraints
 
 - **C-01** — OpenCode is not changed. The broker adapts to its API (version 2.4.2).
-- **C-02** — The broker and the agents trust their clients. They do not check who the client is or which user it names.
+- **C-02** — The service does not check the user that a caller names. The client proves the user.
 - **C-03** — Each client uses one agent and one session at a time.
+- **C-04** — The service publishes no port. Only the containers of its Docker networks reach it. These containers are trusted: the service has no TLS and one login that all clients share.
 
 ## 8. Open issues
 
