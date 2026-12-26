@@ -4,28 +4,16 @@
 
 ## Terms
 
-- **Agent:** a coding agent that the broker serves, e.g. the Claude server or OpenCode.
-- **Agent API:** the API that an agent implements to work with the broker with no adapter.
 - **Agent stream:** the SSE stream of one agent with its lifecycle notices and its log lines.
-- **Broker:** the broker service. It passes each call of a client to the agent, passes the events back, and controls the container of each agent.
-- **Broker API:** the HTTP API of the broker for the clients.
 - **Broker stream:** the SSE stream of the broker for all agents. It gives the lifecycle notices and the log lines of the agents.
-- **Chat:** a stored chat of one user in one workspace.
 - **Client ID:** the ID that a client gives when it creates a session. The session keeps it.
 - **Client stream:** a stream that a client reads from the broker.
-- **Current chat:** the chat in which the next command of a session runs. A session has exactly one current chat.
 - **Hold:** a session holds the chat that was its current chat when the agent keeps the chat for the session after a change.
-- **Instructions:** a text of the client for the agent in one session, e.g. how to answer a spoken command.
 - **Local file:** the file `local.yaml` of the configuration folder of a host. It changes default values of the configuration.
-- **Provider:** the interface of the broker to one kind of agent.
-- **Session:** the work of one client and one user with one agent. A session has one current chat. The client can change the current chat of a session.
 - **Session stream:** the SSE stream of the events of one session.
 - **Tool policy:** the tools that an agent can use in a session: a list of allowed tools, or each tool of the agent, and a list of denied tools.
 - **Turn:** the work of an agent on one command, or on a task that the agent starts itself, until its result.
 - **Upstream stream:** a stream that the broker reads from an agent: one session stream for each client session stream, and one agent stream for each agent.
-- **User:** a person that a client works for. The client names the user with a user ID.
-- **User root:** the folder of one user at an agent: `<workspace root of the agent>/<user>`.
-- **Workspace:** a folder of one user at an agent. Each chat belongs to one workspace.
 
 ## 1. Constraints
 
@@ -35,10 +23,12 @@
 - **DC-02** — The broker and the agents are containers in the Docker network `gustav`. They use HTTP with no TLS and publish no port. The broker and the clients reach each other by container name.
 - **DC-03** — The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
 
-### 1.2 Constraint map
+### 1.2 PRD map
 
-| Constraint | DESIGN items |
+| Entry | DESIGN items |
 | --- | --- |
+| D-01 | 5.1, 6.1.1, 6.1.2, 6.2.1 |
+| D-02 | 6.1.1 |
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
 | C-03 | 6.1.3 |
@@ -285,7 +275,7 @@ A stream of a `stopped` session gets `state` `stopped` and starts nothing.
 **Test doubles.** The package `gustav_agent_broker_client.testing` of the wheel has the verified fake of this API (`FakeBroker`) and its contract suite (`run_broker_contract`).
 
 - The fake runs on 127.0.0.1 with HTTP.
-- A client uses the fake in its unit tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
+- A client uses the fake in its tests. A test sets the state of the fake (e.g. `add_session`, `add_chat`, `models`, `unsupported_tools`), sends events on its streams and reads the requests that it got. `on_command` gets each accepted command, e.g. to play the events of an agent. A change of the chat sends the event `chat`, as the broker does. `change_chat` plays a change of the agent, e.g. `/clear`. The fake gives `duplicate` for the last command ID of a session, and makes a new chat for `/clear`.
 - `run_broker_contract` has the parameter `skip`: the names of cases that do not apply to an agent, e.g. `clear_gives_a_new_chat` for the provider `opencode`.
 - The tests of the client library run the contract suite against the fake. The tests of the broker service run it against the broker.
 
@@ -463,7 +453,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 
 #### 6.2.2 Container control
 
-The container control sends each operation to hostops (project gustav_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `gustav-hostops-client` (0.0.1, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of gustav_hostops defines it.
+The container control sends each operation to hostops (project gustav_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `gustav-hostops-client` (0.0.2, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of gustav_hostops defines it.
 
 | Operation | Method of hostops |
 | --- | --- |
@@ -721,7 +711,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
 | cryptography | Broker service | A dependency of maya-creds |
-| hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.1 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
+| hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.2 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-creds-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | lingua-language-detector | Broker service | Language of the free texts of each agent |
