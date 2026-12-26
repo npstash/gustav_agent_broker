@@ -1,0 +1,43 @@
+# Product Requirements Document (PRD) — Agent Broker
+
+**SDD template version:** 2
+
+## 1. Goal and context
+
+- **Vision:** The Agent Broker gives one API for several coding agents.
+
+### Terms
+
+- **Client:** a program that sends commands to an agent and reads the events.
+- **Session:** the work of one client and one user with one agent. A session has one current chat. The client can change the current chat of a session.
+- **Chat:** a stored chat of one user in one workspace.
+
+## 4. Scope
+
+### In scope
+
+- The broker service. A client selects an agent and a session in each call. The broker passes the call to the agent, passes the events back, and controls the container of each agent.
+- The client library for the client programs.
+- The agent API contract. An agent that implements it needs no adapter.
+- The agents Claude server and OpenCode.
+
+### Out of scope (non-goals)
+
+- RAG.
+- The model providers of OpenCode.
+- The inside of each agent.
+
+## 6. Drivers
+
+- **D-01** — Clients use several coding agents through one API.
+- **D-02** — Several clients work in parallel. Several users share one agent.
+
+## 7. Constraints
+
+- **C-01** — OpenCode is not changed. The broker adapts to its API (version 2.4.2).
+- **C-02** — The broker and the agents trust their clients. They do not check who the client is or which user it names.
+- **C-03** — Each client uses one agent and one session at a time.
+
+## 8. Open issues
+
+None.
