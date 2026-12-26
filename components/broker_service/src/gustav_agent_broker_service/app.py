@@ -54,7 +54,7 @@ class Broker:
         creds = conf.credentials
         claude_login = BasicLogin(username=read_secret(store, creds, SecretName.CLAUDE_USERNAME),
                                   password=read_secret(store, creds, SecretName.CLAUDE_PASSWORD))
-        self.router = router.build(conf, router.factories(
+        self.router = router.build(settings=conf, factories=router.factories(
             opencode_password=read_secret(store, creds, SecretName.OPENCODE_PASSWORD), claude_login=claude_login))
         languages = TextLanguages(detector(conf.languages, conf.language_threshold), conf.languages[0],
                                    conf.language_min_words)

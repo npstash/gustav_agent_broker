@@ -9,6 +9,7 @@ import pytest
 from gustav_agent_broker_service import config as cfg
 from gustav_agent_broker_service import api, router, settings, version
 from gustav_agent_broker_service.agent_api import AgentApiProvider
+from gustav_agent_broker_service.opencode import OpencodeProvider
 from gustav_agent_broker_service.settings import AgentSettings, Settings
 
 
@@ -53,18 +54,30 @@ def test_unknown_provider_is_a_start_error(tmp_path: Path) -> None:
     with pytest.raises(cfg.ConfigError, match="unknown provider"):
         settings.load(local_path=local)
     with pytest.raises(cfg.ConfigError, match="unknown provider"):
-        router.build(Settings(agents=(AgentSettings("a", "other", "http://x", "c"),)))
+        router.build(settings=Settings(agents=(AgentSettings("a", "other", "http://x", "c"),)),
+                     factories=router.factories(opencode_password="example-password"))
 
 
-def test_opencode_agent_is_skipped_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+def test_enabled_agent_without_the_password_of_its_provider_is_a_start_error() -> None:
     conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),
                             AgentSettings("opencode", "opencode", "http://127.0.0.1:2", "c2")))
-    with caplog.at_level(logging.WARNING, logger="agent_broker"):
-        built = router.build(conf)
-    assert [e.name for e in built.entries] == ["claude"]
+    with pytest.raises(cfg.ConfigError, match="the agent opencode needs the password of OpenCode"):
+        router.build(settings=conf, factories=router.factories(opencode_password=""))
+
+
+def test_enabled_agent_with_a_provider_that_is_not_implemented_is_a_start_error() -> None:
+    conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),))
+    with pytest.raises(cfg.ConfigError, match="the provider agent_api of the agent claude is not implemented"):
+        router.build(settings=conf, factories={})
+
+
+def test_enabled_agents_with_their_secrets_are_in_the_router() -> None:
+    conf = Settings(agents=(AgentSettings("claude", "agent_api", "http://127.0.0.1:1", "c1"),
+                            AgentSettings("opencode", "opencode", "http://127.0.0.1:2", "c2")))
+    built = router.build(settings=conf, factories=router.factories(opencode_password="example-password"))
+    assert [e.name for e in built.entries] == ["claude", "opencode"]
     assert isinstance(built.entries[0].provider, AgentApiProvider)
-    assert built.get("opencode") is None
-    assert any("opencode is not available" in r.getMessage() for r in caplog.records)
+    assert isinstance(built.entries[1].provider, OpencodeProvider)
 
 
 def test_credentials_match() -> None:
@@ -120,7 +133,7 @@ def test_disabled_agent_is_not_in_the_router_and_gives_no_warning(caplog: pytest
                             AgentSettings("opencode", "opencode", "http://127.0.0.1:2", "c2", enabled=False,
                                           workspace_root="/home/opencode/workspace")))
     with caplog.at_level(logging.WARNING, logger="agent_broker"):
-        built = router.build(conf)
+        built = router.build(settings=conf, factories=router.factories(opencode_password=""))
     assert built.entries == [] and built.get("claude") is None
     assert not caplog.records
 
