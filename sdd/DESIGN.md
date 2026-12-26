@@ -16,7 +16,7 @@
 - **DC-01** — The broker keeps no state on disk. A restart of the broker loses no data.
 - **DC-02** — The container of the broker is in the Docker networks `gustav` and `agents`. The agents are containers in `agents`. The broker, its clients and the agents reach each other by container name. The broker calls each agent with HTTP.
 - **DC-03** — The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
-- **DC-04** — The service publishes no port. Only the containers of its Docker networks reach it. These containers are trusted: the service has no TLS and one login that all clients share.
+- **DC-04** — The broker publishes no port. Only the containers of its Docker networks reach it. These containers are trusted: the broker has no TLS and one login that all clients share.
 
 ### 1.2 PRD map
 
