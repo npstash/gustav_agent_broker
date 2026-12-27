@@ -152,6 +152,13 @@ def test_compose_file_is_ready_for_hostops_and_the_credential_daemon() -> None:
     assert "docker.sock" not in text and "DOCKER_GID" not in text
 
 
+def test_compose_file_joins_the_networks_gustav_and_agents() -> None:
+    compose = load_yaml(PROJECT / "compose.yaml")
+    assert broker_service(PROJECT / "compose.yaml")["networks"] == ["gustav", "agents"]
+    assert compose["networks"] == {"gustav": {"name": "gustav"}, "agents": {"name": "agents"}}
+    assert "ports" not in broker_service(PROJECT / "compose.yaml")
+
+
 def hostops_override(layout: Layout, vaultkeeper_grants: str = "secrets.get:\n  - {vault: vault-example}\n") -> Path:
     """An override folder of a deployment project with the grants files of a host with hostops."""
     folder = layout.base / "deployment" / "svc"
