@@ -658,6 +658,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
 - A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml`. Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
+- The text form of a login at an agent holds the user name and no password.
 - A client project keeps its own copy of the API login in its own vault.
 
 ## 9. Deployment
