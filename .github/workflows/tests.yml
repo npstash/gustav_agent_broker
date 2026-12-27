@@ -1,6 +1,6 @@
 name: Tests
 
-# Keep this file the same in each repository: see the rule tests-and-ci.
+# Each repository holds an identical copy of this file.
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      # run.sh builds the project runtime (per-project-runtimes) and runs the suite.
+      # run.sh builds the runtime in the project folder and runs the suite.
       - name: run.sh test
         working-directory: ${{ matrix.project }}
         run: bash run.sh test

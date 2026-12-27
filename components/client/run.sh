@@ -4,7 +4,7 @@
 set -euo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$dir"
-# The venv is in .local_assets/ (rules per-project-runtimes and deliverables-only).
+# The venv is in .local_assets/.
 venv="$dir/.local_assets/venv"
 # Python 3.14 is the target. Use another Python 3 only if python3.14 is not installed.
 py=python3.14
