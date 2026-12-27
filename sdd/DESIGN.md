@@ -24,7 +24,7 @@
 | --- | --- |
 | D-01 | 5.1, 6.1.1, 6.1.2, 6.2.1 |
 | D-02 | 6.1.1 |
-| D-03 | 3, 8.3, 8.4, 9 |
+| D-03 | 3, 8.3, 8.4, 9, DESIGN-OI-11 |
 | D-04 | 6.2.2, 9 |
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
@@ -698,6 +698,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 
 - **DESIGN-OI-02** — The configuration values of OpenCode that `GET` and `PUT /agents/opencode/config` give ([#4](https://github.com/npstash/gustav_agent_broker/issues/4)).
 - **DESIGN-OI-08** — No separation of the users: the broker and the agents trust each client, and the users of one agent share its container and its files ([#16](https://github.com/npstash/gustav_agent_broker/issues/16)).
+- **DESIGN-OI-11** — No means that keeps a secret out of a log line or an error text. Such a line or text can hold the text of an error of a library, of an agent or of hostops, and the design does not ensure that this text holds no secret ([#37](https://github.com/npstash/gustav_agent_broker/issues/37)).
 
 ## 11. Default values
 
