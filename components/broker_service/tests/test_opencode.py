@@ -44,7 +44,7 @@ def run(test: Test) -> None:
 
 
 def request(model: str = "cloudflare/@cf/openai/gpt-oss-20b", **extra: JsonValue) -> JsonObject:
-    body: JsonObject = {"client": "example", "user": USER, "workspace": "example_project", "force": True,
+    body: JsonObject = {"client": "example", "user_id": USER, "workspace": "example_project", "force": True,
                         "model": model}
     body.update(extra)
     return body
@@ -111,15 +111,15 @@ def test_models_efforts_and_a_new_session() -> None:
         assert isinstance(metadata, dict) and set(metadata) == {"session"}
         data = metadata["session"]
         assert isinstance(data, dict)
-        assert (data["id"], data["client"], data["user"], data["tools"], data["instructions"]) == (
+        assert (data["id"], data["client"], data["user_id"], data["tools"], data["instructions"]) == (
             session["id"], "example", USER, policy, "Speak short.")
         chat = session["chat"]
         assert isinstance(chat, dict)
         assert str(session["id"]).startswith("bs_") and session["id"] != chat["id"]
         assert chat["model"] == "cloudflare/@cf/openai/gpt-oss-20b" and chat["effort"] == "auto"
-        assert (chat["user"], chat["workspace"], chat["workspace_path"], chat["session"]) == (
+        assert (chat["user_id"], chat["workspace"], chat["workspace_path"], chat["session"]) == (
             USER, "example_project", FOLDER, session["id"])
-        assert session["tools"] == policy and session["client"] == "example" and session["user"] == USER
+        assert session["tools"] == policy and session["client"] == "example" and session["user_id"] == USER
         assert session["agent"] == "opencode" and session["state"] == "idle" and chat["agent"] == "opencode"
         assert [s["id"] for s in await provider.list_sessions()] == [session["id"]]
 
@@ -156,7 +156,7 @@ def test_invalid_settings_and_workspaces_are_refused() -> None:
                 await provider.create_session(request(workspace=workspace))
             assert info.value.status == 400 and info.value.body["error"] == "bad_request", workspace
         with pytest.raises(AgentError) as info:
-            await provider.create_session(request(user="Not Valid"))
+            await provider.create_session(request(user_id="Not Valid"))
         assert info.value.status == 400
         assert not fake.sessions and fake.shell_commands == []
 
@@ -604,7 +604,7 @@ def test_chats_of_a_user_are_the_sessions_of_opencode_in_the_folder_of_the_user(
         chats = {str(c["id"]): c for c in await provider.list_chats(USER)}
         assert set(chats) == {chat, free}
         assert chats[chat]["session"] == sid and chats[free]["session"] is None
-        assert (chats[free]["user"], chats[free]["workspace"], chats[free]["workspace_path"]) == (
+        assert (chats[free]["user_id"], chats[free]["workspace"], chats[free]["workspace_path"]) == (
             USER, "notes", f"{ROOT}/{USER}/notes")
         assert [c["workspace"] for c in await provider.list_chats("other_user")] == ["notes"]
         assert await provider.list_chats("nobody") == []
@@ -691,7 +691,7 @@ def test_an_existing_chat_gets_the_tool_policy_of_the_session_or_is_refused() ->
         assert chat_of(await provider.select_chat(sid, {"chat": same})) == same     # the same rules: no change
         with pytest.raises(AgentError) as info:
             await provider.create_session(
-                {"client": "example", "user": USER, "chat": other, "tools": {"allow": None, "deny": ["shell"]}})
+                {"client": "example", "user_id": USER, "chat": other, "tools": {"allow": None, "deny": ["shell"]}})
         assert info.value.body["error"] == "unsupported_tools"
 
     run(test)
@@ -702,7 +702,7 @@ def test_chat_in_use_busy_and_a_chat_of_another_user() -> None:
         owner, taken = await created(provider)
         sid, current = await created(provider)
         for call in (provider.select_chat(sid, {"chat": taken}),
-                     provider.create_session({"client": "example", "user": USER, "chat": taken}),
+                     provider.create_session({"client": "example", "user_id": USER, "chat": taken}),
                      provider.delete_chat(taken)):
             with pytest.raises(AgentError) as info:
                 await call
@@ -711,7 +711,7 @@ def test_chat_in_use_busy_and_a_chat_of_another_user() -> None:
         outside = fake.add_chat(directory=f"{ROOT}/notes")
         for chat in (foreign, outside, "ses_missing"):
             for call in (provider.select_chat(sid, {"chat": chat}),
-                         provider.create_session({"client": "example", "user": USER, "chat": chat})):
+                         provider.create_session({"client": "example", "user_id": USER, "chat": chat})):
                 with pytest.raises(AgentError) as info:
                     await call
                 assert info.value.status == 404 and info.value.body["error"] == "not_found"
@@ -886,7 +886,7 @@ def test_a_running_command_does_not_go_to_the_next_session() -> None:
         s1, chat = await created(provider)
         await provider.send_command(s1, {"id": str(uuid.uuid4()), "text": "hello"})    # no stream sees its end
         await provider.select_chat(s1, new_chat())
-        s2 = str((await provider.create_session({"client": "example", "user": USER, "chat": chat}))["id"])
+        s2 = str((await provider.create_session({"client": "example", "user_id": USER, "chat": chat}))["id"])
         events = await finish(fake, provider, s2, chat, [("session.execution.started", {}),
                                                          ("session.text.ended", {"text": "Background."}),
                                                          ("session.execution.succeeded", {})], 4)
@@ -1000,7 +1000,7 @@ def test_the_delete_of_a_working_session_stops_the_command() -> None:
                           ("state", {"session": sid, "state": "idle"})]
         assert ("POST", f"/api/session/{chat}/interrupt", None) in fake.requests
         assert chat in fake.sessions and metadata(fake, chat).get("session") is None
-        free = await provider.create_session({"client": "example", "user": USER, "chat": chat})
+        free = await provider.create_session({"client": "example", "user_id": USER, "chat": chat})
         assert free["state"] == "idle"
 
     run(test)
@@ -1141,3 +1141,57 @@ def test_a_chat_whose_release_fails_gives_one_warning(caplog: pytest.LogCaptureF
     with caplog.at_level("WARNING", logger="agent_broker"):
         run(test)
     assert len([r for r in caplog.records if "old session data of the chat" in r.getMessage()]) == 1
+
+
+def test_workspaces_are_the_folders_of_the_user() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        root = "/home/opencode/workspace/user-7"
+        assert await provider.list_workspaces(user_id="user-7") == []
+        fake.folders |= {root, f"{root}/b", f"{root}/a a", f"{root}/.hidden", f"{root}/b/deep", f"{root}-x", f"{root}-x/c"}
+        fake.files |= {f"{root}/notes.txt"}
+        assert await provider.list_workspaces(user_id="user-7") == ["a a", "b"]
+        fake.fs_status = 500
+        with pytest.raises(AgentUnavailableError):
+            await provider.list_workspaces(user_id="user-7")
+    run(test)
+
+
+def test_delete_user_removes_the_chats_and_the_folder_of_only_this_user() -> None:
+    async def test(fake: FakeOpencode, provider: OpencodeProvider) -> None:
+        root = "/home/opencode/workspace/user-7"
+        request: JsonObject = {"client": "example", "workspace": "x", "force": True,
+                               "model": "cloudflare/@cf/openai/gpt-oss-20b"}
+        await provider.create_session({**request, "user_id": "user-7"})
+        free = fake.add_chat(directory=f"{root}/y")
+        kept = await provider.create_session({**request, "user_id": "user-70"})
+        fake.remove_works = False
+        with pytest.raises(AgentUnavailableError, match="user-7 is not removed"):
+            await provider.delete_user(user_id="user-7")
+        assert root in fake.folders and free not in fake.sessions
+        fake.remove_works = True
+        await provider.delete_user(user_id="user-7")
+        assert fake.shell_commands[-1] == {"command": f"rm -rf -- {root}"}
+        assert not [path for path in fake.folders if path == root or path.startswith(root + "/")]
+        assert f"{root}0/x" in fake.folders
+        assert [s["id"] for s in await provider.list_sessions()] == [kept["id"]]
+        count = len(fake.shell_commands)
+        await provider.delete_user(user_id="user-7")                    # no data: no command
+        assert len(fake.shell_commands) == count
+    run(test)
+
+
+@pytest.mark.parametrize(("root", "user_id"), [("/", "home"), ("/w", ".."), ("/w", ""), ("/w", "a/b")])
+def test_delete_user_refuses_a_folder_that_is_not_of_a_user(root: str, user_id: str) -> None:
+    async def main() -> None:
+        fake = FakeOpencode(password="secret")
+        await fake.start()
+        provider = OpencodeProvider(agent="opencode", url=fake.url, password="secret", request_timeout=2,
+                                    workspace_root=root)
+        try:
+            with pytest.raises(AgentUnavailableError):
+                await provider.delete_user(user_id=user_id)
+            assert fake.requests == []
+        finally:
+            await provider.close()
+            await fake.stop()
+    asyncio.run(main())

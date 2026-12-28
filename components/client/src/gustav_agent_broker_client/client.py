@@ -19,8 +19,8 @@ from .errors import (BrokerError, BrokerUnreachableError, ClientClosedError, Inv
 from .jsontypes import JsonObject, JsonValue
 from .messages import MessageError
 from .models import (AgentInfo, AgentResult, BrokerEvent, Chat, ChatChoice, CommandAccepted, CommandMode,
-                     ConfigSetResult, ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent,
-                     SessionResult, ToolPolicy)
+                     ConfigSetResult, ConfigValue, Deletion, EffortList, InvalidEvent, ModelList, Session,
+                     SessionEvent, SessionResult, ToolPolicy)
 from .stream import ConnectionListener, ConnectionState, EventStream
 
 HEARTBEAT_TIMEOUT_S = 45.0     # HEARTBEAT_TIMEOUT
@@ -167,15 +167,19 @@ class HttpBrokerClient(BrokerClient):
         async for item in self._stream.items():
             yield item
 
-    async def list_sessions(self, agent: str, user: str | None = None) -> list[Session]:
+    async def list_sessions(self, agent: str, user_id: str | None = None) -> list[Session]:
         params = {"client": self._client_id}
-        if user is not None:
-            params["user"] = messages.validate("UserId", user)
+        if user_id is not None:
+            params["user_id"] = messages.validate("UserId", user_id)
         return await self.call("GET", f"/agents/{_part(agent)}/sessions", models.parse_session_list, params=params)
 
-    async def list_chats(self, agent: str, user: str) -> list[Chat]:
+    async def list_chats(self, agent: str, user_id: str) -> list[Chat]:
         return await self.call("GET", f"/agents/{_part(agent)}/chats", models.parse_chat_list,
-                               params={"user": messages.validate("UserId", user)})
+                               params={"user_id": messages.validate("UserId", user_id)})
+
+    async def list_workspaces(self, agent: str, user_id: str) -> list[str]:
+        return await self.call("GET", f"/agents/{_part(agent)}/workspaces", models.parse_workspace_list,
+                               params={"user_id": messages.validate("UserId", user_id)})
 
     async def list_models(self, agent: str) -> ModelList:
         return await self.call("GET", f"/agents/{_part(agent)}/models", models.parse_model_list)
@@ -183,10 +187,10 @@ class HttpBrokerClient(BrokerClient):
     async def list_efforts(self, agent: str) -> EffortList:
         return await self.call("GET", f"/agents/{_part(agent)}/efforts", models.parse_effort_list)
 
-    async def create_session(self, agent: str, user: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
+    async def create_session(self, agent: str, user_id: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
                              instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> HttpSessionClient:
-        request: JsonObject = {"client": self._client_id, "user": user, **chat.to_json()}
+        request: JsonObject = {"client": self._client_id, "user_id": user_id, **chat.to_json()}
         if instructions is not None:
             request["instructions"] = instructions
         if tools is not None:
@@ -225,12 +229,24 @@ class HttpBrokerClient(BrokerClient):
         return await self.call("POST", f"/agents/{_part(agent)}/sessions/{_part(session_id)}/chat",
                                models.parse_session, body)
 
-    async def delete_session(self, agent: str, session_id: str) -> None:
-        # The answer is 204 with no body. The client accepts each 2xx answer.
-        await self.call("DELETE", f"/agents/{_part(agent)}/sessions/{_part(session_id)}", lambda answer: None)
+    async def delete_session(self, agent: str, session_id: str) -> Deletion | None:
+        return await self.call("DELETE", f"/agents/{_part(agent)}/sessions/{_part(session_id)}",
+                               models.parse_deletion_answer)
 
-    async def delete_chat(self, agent: str, chat_id: str) -> None:
-        await self.call("DELETE", f"/agents/{_part(agent)}/chats/{_part(chat_id)}", lambda answer: None)
+    async def delete_chat(self, agent: str, chat_id: str) -> Deletion | None:
+        return await self.call("DELETE", f"/agents/{_part(agent)}/chats/{_part(chat_id)}",
+                               models.parse_deletion_answer)
+
+    async def delete_user(self, agent: str, user_id: str) -> Deletion | None:
+        checked = messages.validate("UserId", user_id)
+        return await self.call("DELETE", f"/agents/{_part(agent)}/users/{_part(checked)}",
+                               models.parse_deletion_answer)
+
+    async def list_deletions(self) -> list[Deletion]:
+        return await self.call("GET", "/deletions", models.parse_deletion_list)
+
+    async def drop_deletion(self, deletion_id: int) -> None:
+        await self.call("DELETE", f"/deletions/{deletion_id}", lambda answer: None)
 
     async def close(self) -> None:
         if self._closed:

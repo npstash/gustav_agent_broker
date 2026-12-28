@@ -65,6 +65,10 @@ class AgentUnavailableError(BrokerError):
     """``503`` ``agent_unavailable``: the broker cannot reach the agent."""
 
 
+class DatabaseUnavailableError(BrokerError):
+    """``503`` ``database_unavailable``: the broker cannot reach its database. It did not accept the deletion."""
+
+
 class InvalidAnswerError(BrokerError):
     """The answer of the broker does not agree with the schema or has an unexpected status."""
 
@@ -89,5 +93,7 @@ def error_for(status: int, code: ErrorCode | None, text: str) -> BrokerError:
             return ChatInUseError(message, status, code)
         return BusyError(message, status, code)
     if status == 503:
+        if code is ErrorCode.DATABASE_UNAVAILABLE:
+            return DatabaseUnavailableError(message, status, code)
         return AgentUnavailableError(message, status, code)
     return InvalidAnswerError(message, status, code)

@@ -1,5 +1,26 @@
 # Releases
 
+## gustav-agent-broker-service 0.2.0 — 2026-12-28 — ce4d44bd539a
+
+### Functional changes
+- The field `user` and the query parameter `user` are `user_id` in the broker API and in the agent API. The old names are removed. Update each client and each agent at the same time.
+- The provider `opencode` does not find the sessions of earlier versions. Their chats stay, with no session.
+- `DELETE /agents/{agent}/users/{user_id}` deletes the sessions, the chats and the workspace folders of a user.
+- `GET /agents/{agent}/workspaces?user_id=` lists the workspaces of a user, also a workspace with no chat.
+- The broker stores each deletion of a user, a chat or a session and repeats it until the agent confirms it, also after a restart. A delete call answers `202` with the open deletion if the agent does not confirm it in 10 s. Before, an agent that was not reachable gave `503`.
+- `GET /deletions` lists the open deletions. `DELETE /deletions/{id}` drops one.
+- The broker needs a PostgreSQL database. Give the keys `database.*` and the secret `database_password`. The start waits for the database.
+- An agent with the agent API needs the operations `GET /workspaces` and `DELETE /users/{user_id}`.
+
+## gustav-agent-broker-client 0.2.0 — 2026-12-28 — ce4d44bd539a
+
+### Functional changes
+- The field and the parameter `user` are `user_id` in each message, model and call. The old names are removed.
+- New calls: `list_workspaces`, `delete_user`, `list_deletions` and `drop_deletion`.
+- `delete_session` and `delete_chat` give the open `Deletion`, or `None` for a deletion that is done.
+- New error `DatabaseUnavailableError` for `503` `database_unavailable`.
+- The contract suites and the fake broker have the workspaces, the deletion of a user and the open deletions.
+
 ## gustav-agent-broker-service 0.1.5 — 2026-12-28 — de66aa633203
 
 ### Functional changes

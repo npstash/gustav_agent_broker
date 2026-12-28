@@ -58,6 +58,10 @@ def _error_body(status: int, answer: JsonValue, raw: bytes) -> JsonObject:
     return messages.error_body(PASSED_STATUSES[status], raw[:200].decode("utf-8", "replace"))
 
 
+# USER_DELETE_TIMEOUT: the wait for the deletion of a user. The agent also deletes the workspace folders.
+USER_DELETE_TIMEOUT_S = 300.0
+
+
 def _checked(name: str, answer: JsonValue, where: str) -> JsonObject:
     try:
         checked = messages.validate(name, answer)
@@ -133,8 +137,12 @@ class AgentApiProvider(AgentProvider):
             await session.close()
 
     async def _call(self, method: str, path: str, *, body: JsonObject | None = None,
-                    ok: Collection[int] = (200,)) -> JsonValue:
-        """Send one request. Give the JSON answer. Raise AgentError or AgentUnavailableError."""
+                    ok: Collection[int] = (200,), timeout: float | None = None) -> JsonValue:
+        """Send one request. Give the JSON answer. Raise AgentError or AgentUnavailableError.
+
+        ``timeout`` replaces the request timeout for this request.
+        """
+        limit = timeout if timeout is not None else self.request_timeout
         where = f"{self._agent}: {method} {path}"
         data = json.dumps(body, ensure_ascii=False) if body is not None else None
         headers = {"Content-Type": "application/json"} if body is not None else None
@@ -142,11 +150,12 @@ class AgentApiProvider(AgentProvider):
             # No redirect: the broker sends a request only to the configured URL of the agent.
             async with self._http().request(method, self._url(path), data=data, headers=headers,
                                             allow_redirects=False,
-                                            timeout=aiohttp.ClientTimeout(total=self.request_timeout)) as response:
+                                            timeout=aiohttp.ClientTimeout(
+                                                total=limit, sock_connect=self.request_timeout)) as response:
                 status = response.status
                 raw = await response.read()
         except TimeoutError:
-            raise AgentUnavailableError(f"{where}: no answer in {self.request_timeout} s") from None
+            raise AgentUnavailableError(f"{where}: no answer in {limit} s") from None
         except (aiohttp.ClientError, OSError) as exc:
             raise AgentUnavailableError(f"{where}: the agent is not reachable: {exc}") from None
         answer = _decode(raw)
@@ -217,15 +226,25 @@ class AgentApiProvider(AgentProvider):
     async def delete_session(self, session_id: str) -> None:
         await self._call("DELETE", f"/sessions/{_part(session_id)}", ok=range(200, 300))
 
-    async def list_chats(self, user: str) -> list[JsonObject]:
+    async def list_chats(self, user_id: str) -> list[JsonObject]:
         where = f"{self._agent}: list chats"
-        answer = await self._call("GET", f"/chats?user={quote(user, safe='')}")
+        answer = await self._call("GET", f"/chats?user_id={quote(user_id, safe='')}")
         items = answer.get("chats") if isinstance(answer, dict) else None
         if not isinstance(items, list):
             raise AgentUnavailableError(f"{where}: the answer has no list of chats")
         chats = [self._chat_body(answer=item, where=where) for item in items]
         # The agent gives the chats of the user only. A chat of another user does not pass.
-        return [chat for chat in chats if chat.get("user") == user]
+        return [chat for chat in chats if chat.get("user_id") == user_id]
+
+    async def list_workspaces(self, user_id: str) -> list[str]:
+        where = f"{self._agent}: list workspaces"
+        answer = _checked("WorkspaceList", await self._call("GET", f"/workspaces?user_id={quote(user_id, safe='')}"),
+                          where)
+        names = answer["workspaces"]
+        return [str(name) for name in names] if isinstance(names, list) else []
+
+    async def delete_user(self, user_id: str) -> None:
+        await self._call("DELETE", f"/users/{_part(user_id)}", ok=range(200, 300), timeout=USER_DELETE_TIMEOUT_S)
 
     async def select_chat(self, session_id: str, request: JsonObject) -> JsonObject:
         answer = await self._call("POST", f"/sessions/{_part(session_id)}/chat", body=request)

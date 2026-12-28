@@ -13,12 +13,12 @@ from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 
 CID = str(uuid.uuid4())
 CHAT: JsonObject = {
-    "id": "chat_1", "agent": "claude", "user": "anna", "workspace": "x", "workspace_path": "/repo/anna/x",
+    "id": "chat_1", "agent": "claude", "user_id": "anna", "workspace": "x", "workspace_path": "/repo/anna/x",
     "model": "opus", "effort": "medium", "title": "Chat", "created_at": "2026-11-16T10:00:00Z",
     "last_modified": "2026-11-16T10:05:00Z", "session": "ses_1",
 }
 SESSION: JsonObject = {
-    "id": "ses_1", "agent": "claude", "client": "voice", "user": "anna", "state": "idle",
+    "id": "ses_1", "agent": "claude", "client": "voice", "user_id": "anna", "state": "idle",
     "tools": {"allow": None, "deny": []}, "chat": CHAT,
 }
 AGENT: JsonObject = {
@@ -40,6 +40,9 @@ def with_value(body: JsonObject, key: str, value: JsonValue) -> JsonObject:
 
 
 # Each message has valid examples and invalid examples.
+DELETION: JsonObject = {
+    "id": 1, "agent": "claude", "kind": "user", "target": "anna", "created_at": "2026-11-16T10:00:00Z", "attempts": 2,
+    "last_error": "the agent is not reachable"}
 VALID: dict[str, list[JsonValue]] = {
     "SessionState": ["idle", "working", "stopped"],
     "Language": ["en", "pl"],
@@ -60,11 +63,11 @@ VALID: dict[str, list[JsonValue]] = {
     "AgentResult": [{"agent": "claude", "container_state": "running"}, {"agent": "claude", "container_state": "exited"}],
     "AgentStatus": [{"uptime_s": 0, "version": "1.0", "open_sessions": 2}],
     "SessionCreateRequest": [
-        {"client": "voice", "user": "anna", "workspace": "x", "model": "opus"},
-        {"client": "voice", "user": "anna", "workspace": "x", "force": True, "model": "sonnet", "effort": "high",
+        {"client": "voice", "user_id": "anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user_id": "anna", "workspace": "x", "force": True, "model": "sonnet", "effort": "high",
          "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}, "instructions": "Speak short."},
-        {"client": "voice", "user": "anna", "chat": "chat_1"},
-        {"client": "voice", "user": "anna", "chat": "chat_1", "tools": {"allow": None, "deny": []}}],
+        {"client": "voice", "user_id": "anna", "chat": "chat_1"},
+        {"client": "voice", "user_id": "anna", "chat": "chat_1", "tools": {"allow": None, "deny": []}}],
     "ChatSelectRequest": [{"chat": "chat_1"}, {"workspace": "x", "model": "opus"},
                           {"workspace": "y", "model": "opus", "effort": "low", "force": True}],
     "ToolPolicy": [{"allow": None, "deny": []}, {"allow": [], "deny": ["Bash"]}, {"allow": ["webfetch"], "deny": []}],
@@ -73,6 +76,10 @@ VALID: dict[str, list[JsonValue]] = {
     "EffortList": [{"efforts": ["auto"], "default": "auto"}, {"efforts": ["low", "medium"], "default": "medium"}],
     "Chat": [CHAT, with_value(CHAT, "session", None), with_value(CHAT, "title", None)],
     "ChatList": [{"chats": []}, {"chats": [CHAT, with_value(CHAT, "session", None)]}],
+    "WorkspaceList": [{"workspaces": []}, {"workspaces": ["x", "y z"]}],
+    "DeletionKind": ["user", "chat", "session"],
+    "Deletion": [DELETION, with_value(DELETION, "last_error", None), with_value(DELETION, "kind", "session")],
+    "DeletionList": [{"deletions": []}, {"deletions": [DELETION]}],
     "Session": [SESSION, with_value(SESSION, "state", "working")],
     "SessionList": [{"sessions": []}, {"sessions": [SESSION]}],
     "SessionResult": [{"session_state": "idle"}],
@@ -133,36 +140,41 @@ INVALID: dict[str, list[JsonValue]] = {
     "AgentStatus": [{"uptime_s": -1, "version": "1.0", "open_sessions": 2}, {"uptime_s": 0, "version": "1.0"}],
     "UserId": ["", "Anna", "a b", "x" * 33, "a/b", "anna\n", "ann\u00e4", 7, None],
     "SessionCreateRequest": [
-        {"user": "anna", "workspace": "x", "model": "opus"}, {"client": "voice", "user": "anna", "model": "opus"},
+        {"user_id": "anna", "workspace": "x", "model": "opus"}, {"client": "voice", "user_id": "anna", "model": "opus"},
         {"client": "voice", "workspace": "x", "model": "opus"},                                  # no user
-        {"client": "voice", "user": "Anna", "workspace": "x", "model": "opus"},
-        {"client": "voice", "user": "anna", "workspace": "x", "force": "yes", "model": "opus"},
-        {"client": "", "user": "anna", "workspace": "x", "model": "opus"},
-        {"client": "voice", "user": "anna", "workspace": "x"},
-        {"client": "voice", "user": "anna", "workspace": "x", "model": ""},
-        {"client": "voice", "user": "anna", "workspace": "x", "model": "opus", "tools": {"allow": ["a"]}},
-        {"client": "voice", "user": "anna"},                                                     # no chat
-        {"client": "voice", "user": "anna", "chat": "chat_1", "workspace": "x", "model": "opus"},
-        {"client": "voice", "user": "anna", "chat": "chat_1", "force": True},
-        {"client": "voice", "user": "anna", "chat": ""}],
+        {"client": "voice", "user_id": "Anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user_id": "anna", "workspace": "x", "force": "yes", "model": "opus"},
+        {"client": "", "user_id": "anna", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user_id": "anna", "workspace": "x"},
+        {"client": "voice", "user_id": "anna", "workspace": "x", "model": ""},
+        {"client": "voice", "user_id": "anna", "workspace": "x", "model": "opus", "tools": {"allow": ["a"]}},
+        {"client": "voice", "user_id": "anna"},                                                     # no chat
+        {"client": "voice", "user_id": "anna", "chat": "chat_1", "workspace": "x", "model": "opus"},
+        {"client": "voice", "user_id": "anna", "chat": "chat_1", "force": True},
+        {"client": "voice", "user_id": "anna", "chat": ""}],
     "ChatSelectRequest": [{}, {"chat": ""}, {"workspace": "x"}, {"chat": "c", "effort": "low"},
-                          {"chat": "c", "workspace": "x", "model": "opus"}, {"chat": "c", "user": "anna"},
+                          {"chat": "c", "workspace": "x", "model": "opus"}, {"chat": "c", "user_id": "anna"},
                           {"workspace": "x", "model": "opus", "instructions": "x"}],
     "ToolPolicy": [{"allow": None}, {"deny": []}, {"allow": "all", "deny": []}, {"allow": ["a", "a"], "deny": []}],
     "SessionSettingsRequest": [{}, {"model": ""}, {"model": "opus", "tools": None}],
     "ModelList": [{"models": []}, {"models": [{"id": "opus"}], "default": "opus"}],
     "EffortList": [{"efforts": [], "default": "auto"}, {"efforts": ["auto"]}],
     "Chat": [
-        without(CHAT, "model"), with_value(CHAT, "effort", ""), without(CHAT, "agent"), without(CHAT, "user"),
-        with_value(CHAT, "user", "Anna"), without(CHAT, "session"), with_value(CHAT, "session", ""),
+        without(CHAT, "model"), with_value(CHAT, "effort", ""), without(CHAT, "agent"), without(CHAT, "user_id"),
+        with_value(CHAT, "user_id", "Anna"), without(CHAT, "session"), with_value(CHAT, "session", ""),
         without(CHAT, "title"), with_value(CHAT, "created_at", "2026-11-16T11:00:00+01:00"),
         with_value(CHAT, "last_modified", "16.11.2026 10:05"), with_value(CHAT, "workspace", ""),
         with_value(CHAT, "client", "voice")],
     "ChatList": [{}, {"chats": [without(CHAT, "id")]}],
+    "WorkspaceList": [{}, {"workspaces": [""]}, {"workspaces": ["x", "x"]}],
+    "DeletionKind": ["workspace", None],
+    "Deletion": [without(DELETION, "last_error"), with_value(DELETION, "id", 0), with_value(DELETION, "kind", "agent"),
+                 with_value(DELETION, "attempts", -1), with_value(DELETION, "target", "")],
+    "DeletionList": [{}, {"deletions": [without(DELETION, "agent")]}],
     "Session": [
         without(SESSION, "chat"), with_value(SESSION, "chat", without(CHAT, "model")), without(SESSION, "tools"),
         without(SESSION, "agent"), with_value(SESSION, "state", "busy"), with_value(SESSION, "client", None),
-        without(SESSION, "user"), with_value(SESSION, "user", "Anna"), with_value(SESSION, "model", "opus"),
+        without(SESSION, "user_id"), with_value(SESSION, "user_id", "Anna"), with_value(SESSION, "model", "opus"),
         with_value(SESSION, "workspace", "x")],
     "SessionList": [{}, {"sessions": [without(SESSION, "id")]}],
     "SessionResult": [{}, {"session_state": "busy"}],
@@ -321,8 +333,8 @@ def test_leap_second_gives_a_session() -> None:
 
 def test_session_has_its_current_chat_and_a_chat_event_has_the_new_chat() -> None:
     session = models.parse_session(SESSION)
-    assert (session.id, session.client, session.user, session.state) == ("ses_1", "voice", "anna", models.SessionState.IDLE)
-    assert (session.chat.id, session.chat.user, session.chat.workspace, session.chat.session) == (
+    assert (session.id, session.client, session.user_id, session.state) == ("ses_1", "voice", "anna", models.SessionState.IDLE)
+    assert (session.chat.id, session.chat.user_id, session.chat.workspace, session.chat.session) == (
         "chat_1", "anna", "x", "ses_1")
     assert models.parse_chat_list({"chats": [with_value(CHAT, "session", None)]})[0].session is None
     event = models.parse_session_event("chat", '{"agent": "claude", "session": "ses_1", "chat": %s}' % json.dumps(CHAT))

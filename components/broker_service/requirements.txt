@@ -8,4 +8,5 @@ cryptography==50.0.2
 keyring==25.7.0
 argcomplete==3.8.0
 ruamel.yaml==0.19.1
+psycopg[binary]==3.3.11
 lingua-language-detector==2.2.0

@@ -42,6 +42,7 @@ class SecretName(StrEnum):
     OPENCODE_PASSWORD = "opencode_password"
     CLAUDE_USERNAME = "claude_username"
     CLAUDE_PASSWORD = "claude_password"
+    DATABASE_PASSWORD = "database_password"
 
 
 # The timeouts of the broker:
@@ -52,6 +53,9 @@ DOCKER_INSPECT_TIMEOUT_S = 10.0
 # - The broker waits DOCKER_CONTROL_TIMEOUT for start, stop and restart. It is less than AGENT_CONTROL_TIMEOUT (60 s)
 #   of the client, so that the client gets the answer of the broker.
 DOCKER_CONTROL_TIMEOUT_S = 55.0
+# - A delete call waits DELETION_ANSWER_WAIT for the first try of the deletion, less than the request timeout of the
+#   client (15 s).
+DELETION_ANSWER_WAIT_S = 10.0
 
 
 def hosts(value: JsonValue) -> tuple[str, ...]:
@@ -72,6 +76,11 @@ def _hosts(value: JsonValue) -> None:
 def _socket_path(value: JsonValue) -> None:
     if not isinstance(value, str) or (value and not value.startswith("/")):
         raise cfg.ConfigError("give an absolute socket path, or an empty text for none")
+
+
+def _text(value: JsonValue) -> None:
+    if not isinstance(value, str) or not value:
+        raise cfg.ConfigError("give a text that is not empty")
 
 
 def _hostops_socket(value: JsonValue) -> None:
@@ -103,6 +112,12 @@ VALIDATORS: dict[str, cfg.Validator] = {
     "streams.heartbeat_interval_s": cfg.number_range(0.001),
     "streams.queue_limit": cfg.number_range(1),
     "docker.hostops": _hostops_socket,
+    "database.host": _text,
+    "database.port": cfg.number_range(1, 65535),
+    "database.name": _text,
+    "database.role": _text,
+    "deletions.retry_min_s": cfg.number_range(0.001),
+    "deletions.retry_max_s": cfg.number_range(0.001),
     "language.threshold": cfg.number_range(0.0, 1.0),
     "language.min_words": cfg.number_range(1, 100),
     "credentials.vault": lambda value: None,
@@ -138,6 +153,15 @@ class AgentSettings:
 
 
 @dataclass(frozen=True)
+class DatabaseSettings:
+    """The ``database`` section: the address of PostgreSQL, the database and the role of the service."""
+    host: str = "postgres"
+    port: int = 5432
+    name: str = "gustav_agent_broker"
+    role: str = "gustav_agent_broker"
+
+
+@dataclass(frozen=True)
 class Settings:
     """The values that the service uses. The defaults are the defaults of the service."""
     agents: tuple[AgentSettings, ...]
@@ -156,6 +180,10 @@ class Settings:
     language_min_words: int = 4
     reply_replay: float = 600.0
     credentials: Credentials = field(default_factory=Credentials)
+    database: DatabaseSettings = field(default_factory=DatabaseSettings)
+    deletion_answer_wait: float = DELETION_ANSWER_WAIT_S
+    deletion_retry_min: float = 60.0
+    deletion_retry_max: float = 3600.0
 
 
 def secret_ref(conf: cfg.ConfigFile, name: SecretName) -> SecretRef:
@@ -202,4 +230,8 @@ def from_config(conf: cfg.ConfigFile) -> Settings:
         languages=tuple(str(v) for v in conf.get_list("language.languages")),
         language_threshold=conf.get_float("language.threshold"),
         language_min_words=conf.get_int("language.min_words"),
+        database=DatabaseSettings(host=conf.get_str("database.host"), port=conf.get_int("database.port"),
+                                  name=conf.get_str("database.name"), role=conf.get_str("database.role")),
+        deletion_retry_min=conf.get_float("deletions.retry_min_s"),
+        deletion_retry_max=conf.get_float("deletions.retry_max_s"),
     )

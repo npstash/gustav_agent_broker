@@ -29,6 +29,9 @@ def test_default_configuration_follows_the_design() -> None:
     assert conf.get_str("agents.opencode.url") == "http://opencode:4096"
     assert conf.get_str("agents.claude.provider") == "agent_api"
     assert conf.get_str("agents.opencode.container") == "opencode"
+    assert (conf.get_str("database.host"), conf.get_int("database.port")) == ("postgres", 5432)
+    assert conf.get_str("database.name") == conf.get_str("database.role") == "gustav_agent_broker"
+    assert (conf.get_float("deletions.retry_min_s"), conf.get_float("deletions.retry_max_s")) == (60, 3600)
     assert conf.get_str("credentials.vault") == ""
     assert conf.get_str("credentials.socket") == ""
 
@@ -38,7 +41,7 @@ def test_committed_configuration_names_no_system() -> None:
     conf = cfg.ConfigFile(CONFIG_FILE)
     refs = conf.section("credentials.secrets")
     assert set(refs) == {"api_username", "api_password", "opencode_password", "claude_username",
-                         "claude_password"}
+                         "claude_password", "database_password"}
     for ref in refs.values():
         assert isinstance(ref, dict) and set(ref) == {"system", "key", "env"} and ref["system"] == ""
 

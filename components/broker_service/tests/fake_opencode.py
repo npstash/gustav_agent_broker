@@ -2,7 +2,8 @@
 
 The shapes come from the OpenAPI document of OpenCode 2.4.2 and from live probes on the target host.
 The routes of the folders: ``GET /api/fs/list`` gives 200 for a folder and 404 with ``FileNotFoundError`` for a
-missing one (probed). ``POST /api/shell`` runs one command; the fake runs only ``mkdir -p -- <path>``.
+missing one (probed). ``GET /api/fs/list`` gives each entry with ``path`` and ``type`` (OpenAPI document).
+``POST /api/shell`` runs one command; the fake runs only ``mkdir -p -- <path>`` and ``rm -rf -- <path>``.
 Assumption, not probed: the shape ``{"data": {"id", "status", "exitCode"}}`` of the shell answers.
 Assumption, not probed: ``PATCH /api/session/{id}`` changes the ``permissions`` of a session, and ``GET`` gives them.
 ``patch_permissions`` False makes an OpenCode that keeps the rules: the provider must then refuse the chat.
@@ -42,6 +43,8 @@ class FakeOpencode:
         self.shell_commands: list[JsonObject] = []
         self.fs_status: int | None = None
         self.mkdir_works = True
+        self.remove_works = True
+        self.files: set[str] = set()
         # GET /api/model leaves out the cloudflare models for this count of requests, as after a start of OpenCode.
         self.partial_model_lists = 0
         # GET /api/model gives an empty list and GET /api/model/default null for this count of requests of the list,
@@ -242,7 +245,11 @@ class FakeOpencode:
             return web.json_response({"_tag": "InternalError"}, status=self.fs_status)
         path = request.query.get("path", "")
         if path in self.folders:
-            return web.json_response({"data": []})
+            entries: list[JsonValue] = [
+                {"path": child.removeprefix("/home/opencode/workspace/") + suffix, "type": kind}
+                for known, kind, suffix in ((self.folders, "directory", "/"), (self.files, "file", ""))
+                for child in sorted(known) if child.rpartition("/")[0] == path]
+            return web.json_response({"location": {"directory": "/home/opencode/workspace"}, "data": entries})
         return web.json_response({"_tag": "FileNotFoundError", "message": f"no such file: {path}"}, status=404)
 
     async def _shell(self, request: web.Request) -> web.Response:
@@ -252,7 +259,10 @@ class FakeOpencode:
         argv = shlex.split(str(body["command"]))
         works = self.mkdir_works and argv[:3] == ["mkdir", "-p", "--"] and len(argv) == 4
         if works:
-            self.folders.add(argv[3])
+            parts = argv[3].split("/")
+            self.folders |= {"/".join(parts[:count]) for count in range(2, len(parts) + 1)}
+        if self.remove_works and argv[:3] == ["rm", "-rf", "--"] and len(argv) == 4:
+            self.folders = {path for path in self.folders if path != argv[3] and not path.startswith(argv[3] + "/")}
         sid = f"shl_{len(self.shell_commands)}"
         return web.json_response({"data": {"id": sid, "status": "running"}})
 

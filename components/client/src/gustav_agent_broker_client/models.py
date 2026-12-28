@@ -67,6 +67,14 @@ class ErrorCode(enum.StrEnum):
     INVALID_SETTING = "invalid_setting"
     UNSUPPORTED_TOOLS = "unsupported_tools"
     CHAT_IN_USE = "chat_in_use"
+    DATABASE_UNAVAILABLE = "database_unavailable"
+
+
+class DeletionKind(enum.StrEnum):
+    """What a deletion removes. USER: the sessions, the chats and the workspace folders of a user."""
+    USER = "user"
+    CHAT = "chat"
+    SESSION = "session"
 
 
 class StatusKind(enum.StrEnum):
@@ -166,7 +174,7 @@ class Chat:
     """A stored chat of one user in one workspace. ``session``: the session that has it as current chat, or None."""
     id: str
     agent: str
-    user: str
+    user_id: str
     workspace: str
     workspace_path: str
     model: str
@@ -183,10 +191,25 @@ class Session:
     id: str
     agent: str
     client: str
-    user: str
+    user_id: str
     state: SessionState
     tools: ToolPolicy
     chat: Chat
+
+
+@dataclass(frozen=True)
+class Deletion:
+    """A deletion that the broker stored and that the agent did not confirm yet. The broker repeats it.
+
+    ``target`` is the user ID, the chat ID or the session ID.
+    """
+    id: int
+    agent: str
+    kind: DeletionKind
+    target: str
+    created_at: datetime.datetime
+    attempts: int
+    last_error: str | None
 
 
 @dataclass(frozen=True)
@@ -352,7 +375,7 @@ def _tools(item: JsonObject) -> ToolPolicy:
 
 def _chat(item: JsonObject) -> Chat:
     return Chat(
-        id=_str(item, "id"), agent=_str(item, "agent"), user=_str(item, "user"), workspace=_str(item, "workspace"),
+        id=_str(item, "id"), agent=_str(item, "agent"), user_id=_str(item, "user_id"), workspace=_str(item, "workspace"),
         workspace_path=_str(item, "workspace_path"), model=_str(item, "model"), effort=_str(item, "effort"),
         title=_opt_str(item, "title"), created_at=_time(item, "created_at"),
         last_modified=_time(item, "last_modified"), session=_opt_str(item, "session"))
@@ -360,7 +383,7 @@ def _chat(item: JsonObject) -> Chat:
 
 def _session(item: JsonObject) -> Session:
     return Session(
-        id=_str(item, "id"), agent=_str(item, "agent"), client=_str(item, "client"), user=_str(item, "user"),
+        id=_str(item, "id"), agent=_str(item, "agent"), client=_str(item, "client"), user_id=_str(item, "user_id"),
         state=SessionState(_str(item, "state")), tools=_tools(item), chat=_chat(_object("chat", item.get("chat"))))
 
 
@@ -409,6 +432,26 @@ def parse_chat(body: JsonValue) -> Chat:
 
 def parse_chat_list(body: JsonValue) -> list[Chat]:
     return [_chat(item) for item in _items(_checked("ChatList", body), "chats")]
+
+
+def parse_workspace_list(body: JsonValue) -> list[str]:
+    return list(_names(_checked("WorkspaceList", body).get("workspaces"), "workspaces"))
+
+
+def _deletion(item: JsonObject) -> Deletion:
+    return Deletion(
+        id=_int(item, "id"), agent=_str(item, "agent"), kind=DeletionKind(_str(item, "kind")),
+        target=_str(item, "target"), created_at=_time(item, "created_at"), attempts=_int(item, "attempts"),
+        last_error=_opt_str(item, "last_error"))
+
+
+def parse_deletion_answer(body: JsonValue) -> Deletion | None:
+    """The answer of a delete call: a ``Deletion`` that is open, or None for an answer with no body."""
+    return None if body is None else _deletion(_checked("Deletion", body))
+
+
+def parse_deletion_list(body: JsonValue) -> list[Deletion]:
+    return [_deletion(item) for item in _items(_checked("DeletionList", body), "deletions")]
 
 
 def parse_model_list(body: JsonValue) -> ModelList:

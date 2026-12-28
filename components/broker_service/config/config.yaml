@@ -32,6 +32,19 @@ streams:
 docker:
   hostops: /run/maya/hostops.sock   # HOSTOPS_SOCKET: the socket of hostops
 
+# The PostgreSQL database of the service. It holds only the deletions that an agent did not confirm yet.
+# The deployment makes the database and the role. The password is the secret database_password.
+database:
+  host: postgres             # DATABASE_HOST: the container of PostgreSQL in the Docker network
+  port: 5432                 # DATABASE_PORT
+  name: gustav_agent_broker  # DATABASE_NAME
+  role: gustav_agent_broker  # DATABASE_ROLE
+
+# The broker repeats a deletion until the agent confirms it. The wait between two tries doubles up to the maximum.
+deletions:
+  retry_min_s: 60            # DELETION_RETRY_MIN
+  retry_max_s: 3600          # DELETION_RETRY_MAX
+
 language:
   languages: [en, pl]        # LANGUAGES
   threshold: 0.70            # LANGUAGE_THRESHOLD
@@ -50,3 +63,5 @@ credentials:
     # The login of the broker at the agent claude (provider agent_api): HTTP basic authentication.
     claude_username: {system: "", key: username, env: GUSTAV_AGENT_BROKER_CLAUDE_USERNAME}
     claude_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD}
+    # The password of the role database.role.
+    database_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_DATABASE_PASSWORD}

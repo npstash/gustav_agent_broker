@@ -58,11 +58,16 @@ class FakeBroker:
     # Chat ID -> the Chat without the field session: the fake finds the session of a chat in ``sessions``.
     chats: dict[str, JsonObject] = field(default_factory=dict)
     instructions: dict[str, str] = field(default_factory=dict)      # session ID -> the instructions of the client
-    workspaces: set[tuple[str, str]] = field(default_factory=lambda: {("user-1", "x")})   # (user, folder)
+    # (user ID, folder). The fake has one set for all agents.
+    workspaces: set[tuple[str, str]] = field(default_factory=lambda: {("user-1", "x")})
     # The models and the efforts of each agent; another value gives 400 invalid_setting. The first model is the default.
     models: list[str] = field(default_factory=lambda: ["opus", "sonnet"])
     efforts: list[str] = field(default_factory=lambda: ["low", "medium", "high"])
     default_effort: str = "medium"
+    # True: the agents confirm no deletion. The broker stores each deletion and answers 202.
+    hold_deletions: bool = False
+    # The open deletions: the ID -> the Deletion.
+    deletions: dict[int, JsonObject] = field(default_factory=dict)
     # Tool names that no session can have, and chats that no session can select: 400 unsupported_tools.
     unsupported_tools: set[str] = field(default_factory=set)
     unsupported_chats: set[str] = field(default_factory=set)
@@ -110,6 +115,10 @@ class FakeBroker:
             web.post("/agents/{agent}/sessions/{id}/chat", self._select),
             web.get("/agents/{agent}/chats", self._chats),
             web.delete("/agents/{agent}/chats/{chat}", self._delete_chat),
+            web.get("/agents/{agent}/workspaces", self._workspaces),
+            web.delete("/agents/{agent}/users/{user_id}", self._delete_user),
+            web.get("/deletions", self._deletions),
+            web.delete("/deletions/{id}", self._drop_deletion),
             web.post("/agents/{agent}/sessions", self._create),
             web.get("/agents/{agent}/sessions", self._list),
             web.get("/agents/{agent}/sessions/{id}", self._get),
@@ -132,27 +141,27 @@ class FakeBroker:
 
     # --- Control of the streams by a test ------------------------------------------
 
-    def add_chat(self, agent: str, user: str = "user-1", workspace: str = "x", model: str = "opus",
+    def add_chat(self, agent: str, user_id: str = "user-1", workspace: str = "x", model: str = "opus",
                  effort: str = "medium") -> str:
         """Add a chat that no session has. Give its ID."""
         self._next_id += 1
         chat_id = f"chat_{self._next_id}"
-        self.workspaces.add((user, workspace))
+        self.workspaces.add((user_id, workspace))
         self.chats[chat_id] = {
-            "id": chat_id, "agent": agent, "user": user, "workspace": workspace,
-            "workspace_path": f"/work/{user}/{workspace}", "model": model, "effort": effort, "title": None,
+            "id": chat_id, "agent": agent, "user_id": user_id, "workspace": workspace,
+            "workspace_path": f"/work/{user_id}/{workspace}", "model": model, "effort": effort, "title": None,
             "created_at": CREATED_AT, "last_modified": CREATED_AT}
         return chat_id
 
-    def add_session(self, agent: str, client: str = "client-1", user: str = "user-1", workspace: str = "x",
+    def add_session(self, agent: str, client: str = "client-1", user_id: str = "user-1", workspace: str = "x",
                     state: str = "idle", model: str = "opus", effort: str = "medium",
                     tools: JsonObject | None = None, chat: str | None = None) -> str:
         """Add a session with a new chat, or with the chat ``chat``. Give its ID."""
-        chat_id = chat if chat is not None else self.add_chat(agent=agent, user=user, workspace=workspace, model=model,
+        chat_id = chat if chat is not None else self.add_chat(agent=agent, user_id=user_id, workspace=workspace, model=model,
                                                               effort=effort)
         self._next_id += 1
         session_id = f"ses_{self._next_id}"
-        self.sessions[session_id] = {"id": session_id, "agent": agent, "client": client, "user": user,
+        self.sessions[session_id] = {"id": session_id, "agent": agent, "client": client, "user_id": user_id,
                                      "state": state, "tools": tools if tools is not None else {"allow": None, "deny": []},
                                      "chat": chat_id}
         return session_id
@@ -281,7 +290,7 @@ class FakeBroker:
         return web.json_response(messages.validate(
             "ConfigSetResult", {"key": key, "value": body["value"], "applied": "at_restart"}))
 
-    def _chat_of(self, agent: str, user: str, body: JsonObject) -> tuple[str | None, web.Response | None]:
+    def _chat_of(self, agent: str, user_id: str, body: JsonObject) -> tuple[str | None, web.Response | None]:
         """The chat of a checked ``SessionCreateRequest`` or ``ChatSelectRequest``: an existing chat, or a new one.
 
         Give the chat ID, or the error answer.
@@ -289,7 +298,7 @@ class FakeBroker:
         if "chat" in body:
             chat_id = str(body["chat"])
             chat = self.chats.get(chat_id)
-            if chat is None or chat["agent"] != agent or chat["user"] != user:
+            if chat is None or chat["agent"] != agent or chat["user_id"] != user_id:
                 return None, error(404, "not_found", "no such chat")
             return chat_id, None
         workspace = workspace_name(workspace=str(body["workspace"]))
@@ -298,9 +307,9 @@ class FakeBroker:
         invalid = self._settings_error(body=body)
         if invalid is not None:
             return None, invalid
-        if (user, workspace) not in self.workspaces and body.get("force") is not True:
+        if (user_id, workspace) not in self.workspaces and body.get("force") is not True:
             return None, error(404, "workspace_not_found", f"no folder {workspace}")
-        return self.add_chat(agent=agent, user=user, workspace=workspace, model=str(body["model"]),
+        return self.add_chat(agent=agent, user_id=user_id, workspace=workspace, model=str(body["model"]),
                              effort=str(body.get("effort", self.default_effort))), None
 
     async def _create(self, request: web.Request) -> web.Response:
@@ -312,7 +321,7 @@ class FakeBroker:
         refused = self._tools_error(tools=body.get("tools"), chat_id=None)
         if refused is not None:
             return refused
-        chat_id, failed = self._chat_of(agent=agent, user=str(body["user"]), body=body)
+        chat_id, failed = self._chat_of(agent=agent, user_id=str(body["user_id"]), body=body)
         if failed is not None or chat_id is None:
             return failed or error(404, "not_found", "no such chat")
         if self.owner(chat_id=chat_id) is not None:
@@ -321,7 +330,7 @@ class FakeBroker:
         if refused is not None:
             return refused
         tools = body.get("tools")
-        session_id = self.add_session(agent=agent, client=str(body["client"]), user=str(body["user"]), chat=chat_id,
+        session_id = self.add_session(agent=agent, client=str(body["client"]), user_id=str(body["user_id"]), chat=chat_id,
                                       tools=tools if isinstance(tools, dict) else None)
         if isinstance(body.get("instructions"), str):
             self.instructions[session_id] = str(body["instructions"])
@@ -341,7 +350,7 @@ class FakeBroker:
         session_id = str(session["id"])
         if body.get("chat") == session["chat"]:
             return web.json_response(self.session_body(session_id=session_id))
-        chat_id, failed = self._chat_of(agent=str(session["agent"]), user=str(session["user"]), body=body)
+        chat_id, failed = self._chat_of(agent=str(session["agent"]), user_id=str(session["user_id"]), body=body)
         if failed is not None or chat_id is None:
             return failed or error(404, "not_found", "no such chat")
         if self.owner(chat_id=chat_id) is not None:
@@ -353,12 +362,12 @@ class FakeBroker:
         return web.json_response(self.session_body(session_id=session_id))
 
     async def _chats(self, request: web.Request) -> web.Response:
-        user = request.query.get("user", "")
-        if not messages.is_user_id(value=user):
-            return error(400, "bad_request", "the query parameter user is required and must be a user ID")
+        user_id = request.query.get("user_id", "")
+        if not messages.is_user_id(value=user_id):
+            return error(400, "bad_request", "the query parameter user_id is required and must be a user ID")
         agent = request.match_info["agent"]
         chats: list[JsonValue] = [self.chat_body(chat_id=chat_id) for chat_id, chat in self.chats.items()
-                                  if chat["agent"] == agent and chat["user"] == user]
+                                  if chat["agent"] == agent and chat["user_id"] == user_id]
         return web.json_response(messages.validate("ChatList", {"chats": chats}))
 
     async def _delete_chat(self, request: web.Request) -> web.Response:
@@ -368,7 +377,52 @@ class FakeBroker:
             return error(404, "not_found", "no such chat")
         if self.owner(chat_id=chat_id) is not None:
             return error(409, "chat_in_use", "a session has the chat as its current chat")
+        if self.hold_deletions:
+            return self._hold(request=request, kind="chat", target=chat_id)
         del self.chats[chat_id]
+        return web.Response(status=204)
+
+    def _hold(self, request: web.Request, kind: str, target: str) -> web.Response:
+        """Store an open deletion. The same deletion again gives the stored one."""
+        agent = request.match_info["agent"]
+        for body in self.deletions.values():
+            if (body["agent"], body["kind"], body["target"]) == (agent, kind, target):
+                return web.json_response(body, status=202)
+        self._next_id += 1
+        body = messages.validate("Deletion", {
+            "id": self._next_id, "agent": agent, "kind": kind, "target": target, "created_at": CREATED_AT,
+            "attempts": 1, "last_error": "the agent is not reachable"})
+        self.deletions[self._next_id] = body
+        return web.json_response(body, status=202)
+
+    async def _deletions(self, request: web.Request) -> web.Response:
+        return web.json_response(messages.validate("DeletionList", {"deletions": list(self.deletions.values())}))
+
+    async def _drop_deletion(self, request: web.Request) -> web.Response:
+        number = request.match_info["id"]
+        if not number.isdecimal() or self.deletions.pop(int(number), None) is None:
+            return error(404, "not_found", "no such open deletion")
+        return web.Response(status=204)
+
+    async def _workspaces(self, request: web.Request) -> web.Response:
+        user_id = request.query.get("user_id", "")
+        if not messages.is_user_id(value=user_id):
+            return error(400, "bad_request", "the query parameter user_id is required and must be a user ID")
+        names: list[JsonValue] = [name for owner, name in sorted(self.workspaces) if owner == user_id]
+        return web.json_response(messages.validate("WorkspaceList", {"workspaces": names}))
+
+    async def _delete_user(self, request: web.Request) -> web.Response:
+        user_id = request.match_info["user_id"]
+        if not messages.is_user_id(value=user_id):
+            return error(400, "bad_request", "the user is not a user ID")
+        if self.hold_deletions:
+            return self._hold(request=request, kind="user", target=user_id)
+        agent = request.match_info["agent"]
+        for session_id in [sid for sid, s in self.sessions.items() if (s["agent"], s["user_id"]) == (agent, user_id)]:
+            self._remove_session(session_id=session_id)
+        for chat_id in [cid for cid, c in self.chats.items() if (c["agent"], c["user_id"]) == (agent, user_id)]:
+            del self.chats[chat_id]
+        self.workspaces = {(owner, name) for owner, name in self.workspaces if owner != user_id}
         return web.Response(status=204)
 
     async def _models(self, request: web.Request) -> web.Response:
@@ -404,13 +458,13 @@ class FakeBroker:
         client = request.query.get("client")
         if not client:
             return error(400, "bad_request", "client is required")
-        user = request.query.get("user")
-        if user is not None and not messages.is_user_id(value=user):
+        user_id = request.query.get("user_id")
+        if user_id is not None and not messages.is_user_id(value=user_id):
             return error(400, "bad_request", "user is not a user ID")
         agent = request.match_info["agent"]
         sessions: list[JsonValue] = [
             self.session_body(session_id=sid) for sid, s in self.sessions.items()
-            if s["agent"] == agent and s["client"] == client and (user is None or s["user"] == user)]
+            if s["agent"] == agent and s["client"] == client and (user_id is None or s["user_id"] == user_id)]
         return web.json_response(messages.validate("SessionList", {"sessions": sessions}))
 
     def _session(self, request: web.Request) -> JsonObject | None:
@@ -430,6 +484,13 @@ class FakeBroker:
         if session is None:
             return error(404, "not_found", "no session")
         session_id = str(session["id"])
+        if self.hold_deletions:
+            return self._hold(request=request, kind="session", target=session_id)
+        self._remove_session(session_id=session_id)
+        return web.Response(status=204)
+
+    def _remove_session(self, session_id: str) -> None:
+        session = self.sessions[session_id]
         if session["state"] == "working":
             # As the broker: the command stops first, as with an interrupt.
             scope: JsonObject = {"agent": session["agent"], "session": session_id}
@@ -439,7 +500,6 @@ class FakeBroker:
             self.push(session_id, "state", {**scope, "state": "idle"})
         del self.sessions[session_id]
         self.close_streams(session_id)
-        return web.Response(status=204)
 
     async def _command(self, request: web.Request) -> web.Response:
         try:
@@ -461,7 +521,7 @@ class FakeBroker:
         if body["text"] == "/clear":
             # As an agent: a new chat in the workspace of the chat before, then the state idle.
             old = self.chats[str(session["chat"])]
-            new = self.add_chat(agent=str(session["agent"]), user=str(old["user"]), workspace=str(old["workspace"]),
+            new = self.add_chat(agent=str(session["agent"]), user_id=str(old["user_id"]), workspace=str(old["workspace"]),
                                 model=str(old["model"]), effort=str(old["effort"]))
             self.change_chat(session_id=session_id, chat_id=new)
             session["state"] = "idle"

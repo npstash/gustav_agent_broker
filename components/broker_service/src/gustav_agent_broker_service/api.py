@@ -18,11 +18,12 @@ from aiohttp.typedefs import Handler
 from gustav_agent_broker_client import messages
 from gustav_agent_broker_client.jsontypes import JsonObject, JsonValue
 from gustav_agent_broker_client.messages import MessageError
-from gustav_agent_broker_client.models import AgentState, ContainerState
+from gustav_agent_broker_client.models import AgentState, ContainerState, DeletionKind
 
 from . import logs
+from .deletions import Deleter
 from .errors import (AgentError, AgentUnavailableError, BadRequestError, ContainerMissingError,
-                     DockerUnavailableError, NotFoundError)
+                     DatabaseUnavailableError, DockerUnavailableError, NotFoundError)
 from .hostops import HostopsEngine
 from .proxy import EventProxy
 from .router import AgentEntry, Router
@@ -77,10 +78,12 @@ async def _body(request: web.Request, name: str) -> JsonObject:
 class Api:
     """The routes of the broker API. ``closing`` is true while the broker stops."""
 
-    def __init__(self, router: Router, docker: HostopsEngine, proxy: EventProxy, username: str, password: str):
+    def __init__(self, router: Router, docker: HostopsEngine, proxy: EventProxy, deleter: Deleter, username: str,
+                 password: str):
         self.router = router
         self.docker = docker
         self.proxy = proxy
+        self.deleter = deleter
         self._username = username
         self._password = password
         self.closing = False
@@ -101,6 +104,10 @@ class Api:
             web.post("/agents/{agent}/sessions/{id}/chat", self.select_chat),
             web.get("/agents/{agent}/chats", self.list_chats),
             web.delete("/agents/{agent}/chats/{chat}", self.delete_chat),
+            web.get("/agents/{agent}/workspaces", self.list_workspaces),
+            web.delete("/agents/{agent}/users/{user_id}", self.delete_user),
+            web.get("/deletions", self.list_deletions),
+            web.delete("/deletions/{id}", self.drop_deletion),
             web.post("/agents/{agent}/sessions", self.create_session),
             web.get("/agents/{agent}/sessions", self.list_sessions),
             web.get("/agents/{agent}/sessions/{id}", self.get_session),
@@ -135,6 +142,9 @@ class Api:
         except AgentUnavailableError as exc:
             log.warning("%s %s: %s", request.method, request.path, exc)
             return error_answer(503, "agent_unavailable", str(exc))
+        except DatabaseUnavailableError as exc:
+            log.warning("%s %s: %s", request.method, request.path, exc)
+            return error_answer(503, "database_unavailable", str(exc))
         except ContainerMissingError as exc:
             return error_answer(404, "not_found", str(exc))
         except DockerUnavailableError as exc:
@@ -229,19 +239,19 @@ class Api:
         client = request.query.get("client")
         if not client:
             raise BadRequestError("the query parameter client is required")
-        user = request.query.get("user")
-        if user is not None and not messages.is_user_id(value=user):
-            raise BadRequestError("the query parameter user is not a user ID")
+        user_id = request.query.get("user_id")
+        if user_id is not None and not messages.is_user_id(value=user_id):
+            raise BadRequestError("the query parameter user_id is not a user ID")
         sessions: list[JsonValue] = [s for s in await entry.provider.list_sessions()
-                                     if s.get("client") == client and (user is None or s.get("user") == user)]
+                                     if s.get("client") == client and (user_id is None or s.get("user_id") == user_id)]
         return json_answer("SessionList", {"sessions": sessions})
 
     async def list_chats(self, request: web.Request) -> web.Response:
         entry = self._entry(request)
-        user = request.query.get("user", "")
-        if not messages.is_user_id(value=user):
-            raise BadRequestError("the query parameter user is required and must be a user ID")
-        chats: list[JsonValue] = list(await entry.provider.list_chats(user=user))
+        user_id = request.query.get("user_id", "")
+        if not messages.is_user_id(value=user_id):
+            raise BadRequestError("the query parameter user_id is required and must be a user ID")
+        chats: list[JsonValue] = list(await entry.provider.list_chats(user_id=user_id))
         return json_answer("ChatList", {"chats": chats})
 
     async def select_chat(self, request: web.Request) -> web.Response:
@@ -250,9 +260,37 @@ class Api:
         return json_answer("Session", await entry.provider.select_chat(session_id=request.match_info["id"], request=body))
 
     async def delete_chat(self, request: web.Request) -> web.Response:
+        return await self._delete(request=request, kind=DeletionKind.CHAT, target=request.match_info["chat"])
+
+    async def _delete(self, request: web.Request, kind: DeletionKind, target: str) -> web.Response:
+        """``204`` with no body if the agent confirmed the deletion, else ``202`` with the open ``Deletion``."""
+        deletion = await self.deleter.delete(agent=self._entry(request).name, kind=kind, target=target)
+        return web.Response(status=204) if deletion is None else json_answer("Deletion", deletion.to_json(), 202)
+
+    async def delete_user(self, request: web.Request) -> web.Response:
+        user_id = request.match_info["user_id"]
+        if not messages.is_user_id(value=user_id):
+            raise BadRequestError("the user is not a user ID")
+        return await self._delete(request=request, kind=DeletionKind.USER, target=user_id)
+
+    async def list_workspaces(self, request: web.Request) -> web.Response:
         entry = self._entry(request)
-        await entry.provider.delete_chat(chat_id=request.match_info["chat"])
-        # The answer is 204 with no body.
+        user_id = request.query.get("user_id", "")
+        if not messages.is_user_id(value=user_id):
+            raise BadRequestError("the query parameter user_id is required and must be a user ID")
+        names: list[JsonValue] = list(await entry.provider.list_workspaces(user_id=user_id))
+        return json_answer("WorkspaceList", {"workspaces": names})
+
+    async def list_deletions(self, request: web.Request) -> web.Response:
+        items: list[JsonValue] = [deletion.to_json() for deletion in await self.deleter.open_deletions()]
+        return json_answer("DeletionList", {"deletions": items})
+
+    async def drop_deletion(self, request: web.Request) -> web.Response:
+        number = request.match_info["id"]
+        # An ID is a bigint of PostgreSQL.
+        if not number.isascii() or not number.isdecimal() or len(number) > 18:
+            raise NotFoundError(f"no open deletion {number}")
+        await self.deleter.drop(deletion_id=int(number))
         return web.Response(status=204)
 
     async def get_session(self, request: web.Request) -> web.Response:
@@ -260,11 +298,7 @@ class Api:
         return json_answer("Session", await entry.provider.get_session(request.match_info["id"]))
 
     async def delete_session(self, request: web.Request) -> web.Response:
-        entry = self._entry(request)
-        await entry.provider.delete_session(request.match_info["id"])
-        self.proxy.forget_session(entry.name, request.match_info["id"])
-        # The answer is 204 with no body.
-        return web.Response(status=204)
+        return await self._delete(request=request, kind=DeletionKind.SESSION, target=request.match_info["id"])
 
     async def command(self, request: web.Request) -> web.Response:
         entry = self._entry(request)

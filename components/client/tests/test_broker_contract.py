@@ -19,7 +19,7 @@ def test_fake_broker_passes_the_contract() -> None:
 
     failed = asyncio.run(scenario())
     assert failed == {}, failed
-    assert len(BROKER_CASES) == 27
+    assert len(BROKER_CASES) == 30
 
 
 def test_contract_detects_a_broker_that_breaks_the_api() -> None:

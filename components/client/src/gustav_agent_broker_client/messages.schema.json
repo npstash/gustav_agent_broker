@@ -243,7 +243,7 @@
           "minLength": 1,
           "description": "Client ID"
         },
-        "user": {
+        "user_id": {
           "$ref": "#/$defs/UserId"
         },
         "tools": {
@@ -282,7 +282,7 @@
       },
       "required": [
         "client",
-        "user"
+        "user_id"
       ],
       "oneOf": [
         {
@@ -488,7 +488,7 @@
           "type": "string",
           "minLength": 1
         },
-        "user": {
+        "user_id": {
           "$ref": "#/$defs/UserId"
         },
         "workspace": {
@@ -533,7 +533,7 @@
       "required": [
         "id",
         "agent",
-        "user",
+        "user_id",
         "workspace",
         "workspace_path",
         "model",
@@ -560,6 +560,95 @@
       ],
       "additionalProperties": false
     },
+    "WorkspaceList": {
+      "type": "object",
+      "description": "The workspace folders of one user at an agent, also folders with no chat, sorted by name.",
+      "properties": {
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder below the user root, for example x"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "additionalProperties": false
+    },
+    "DeletionKind": {
+      "enum": [
+        "user",
+        "chat",
+        "session"
+      ],
+      "description": "What a deletion removes. user: the sessions, the chats and the workspace folders of a user."
+    },
+    "Deletion": {
+      "type": "object",
+      "description": "A deletion that the broker stored and that the agent did not confirm yet. The broker repeats it.",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/DeletionKind"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The user ID, the chat ID or the session ID"
+        },
+        "created_at": {
+          "$ref": "#/$defs/UtcDateTime"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of tries that ended with no confirmation"
+        },
+        "last_error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The error of the last try. Null before the first try ends."
+        }
+      },
+      "required": [
+        "id",
+        "agent",
+        "kind",
+        "target",
+        "created_at",
+        "attempts",
+        "last_error"
+      ],
+      "additionalProperties": false
+    },
+    "DeletionList": {
+      "type": "object",
+      "properties": {
+        "deletions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Deletion"
+          }
+        }
+      },
+      "required": [
+        "deletions"
+      ],
+      "additionalProperties": false
+    },
     "Session": {
       "type": "object",
       "description": "A session of one client and one user. It has exactly one current chat. The session ID does not change.",
@@ -577,7 +666,7 @@
           "minLength": 1,
           "description": "Client ID"
         },
-        "user": {
+        "user_id": {
           "$ref": "#/$defs/UserId"
         },
         "state": {
@@ -595,7 +684,7 @@
         "id",
         "agent",
         "client",
-        "user",
+        "user_id",
         "state",
         "tools",
         "chat"
@@ -642,7 +731,8 @@
             "agent_unavailable",
             "invalid_setting",
             "unsupported_tools",
-            "chat_in_use"
+            "chat_in_use",
+            "database_unavailable"
           ]
         },
         "message": {

@@ -13,7 +13,7 @@
 
 ### 1.1 Design constraints
 
-- **DC-01** — The broker keeps no state on disk. A restart of the broker loses no data.
+- **DC-01** — The broker keeps no state on disk, and in its database only the deletions that an agent did not confirm yet. A restart of the broker loses no data and no accepted deletion.
 - **DC-02** — The container of the broker is in the Docker networks `gustav` and `agents`. The agents are containers in `agents`. The broker, its clients and the agents reach each other by container name. The broker calls each agent with HTTP.
 - **DC-03** — The broker controls the agent containers only through the host operation service hostops. The container of the broker has no Docker socket.
 - **DC-04** — The broker publishes no port. Only the containers of its Docker networks reach it. These containers are trusted: the broker has no TLS and one login that all clients share.
@@ -29,7 +29,7 @@
 | C-01 | 6.2.1 |
 | C-02 | 6.1.1, DESIGN-OI-08 |
 | C-03 | 6.1.3 |
-| DC-01 | 6.2.1, 8.1 |
+| DC-01 | 6.1.1, 6.2.1, 8.1, KF-07 |
 | DC-02 | 3, 4, 6.1.2, 8.3, 9 |
 | DC-03 | 6.2.2, 9, KF-02 |
 | DC-04 | 6.1.1, 8.4, 9 |
@@ -40,13 +40,14 @@ None.
 
 ## 3. System context (C4 level 1)
 
-System boundary: the broker service, its client library and the agent API contract. The agents, hostops, the credential daemon, Docker and the vault are outside.
+System boundary: the broker service, its client library and the agent API contract. The agents, the database server, hostops, the credential daemon, Docker and the vault are outside.
 
 ```mermaid
 flowchart TD
     C[Client program<br/><i>voice client, future RAG client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
     B -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
     B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
+    B -->|open deletions, PostgreSQL protocol| DB[(PostgreSQL<br/><i>external system</i>)]:::external
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project maya_hostops</i>]:::external
     H -->|controls the containers| D[Docker engine<br/><i>external system</i>]:::external
     B -->|gets secrets with maya-creds, Unix socket| K[Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>]:::external
@@ -56,6 +57,7 @@ flowchart TD
 - **Client program:** a program that sends commands to an agent and reads the events, e.g. the voice client. A RAG client is a future client. It uses the client library.
 - **Claude server:** the agent for Claude Code. It implements the agent API of this project.
 - **OpenCode:** an agent with its own API. The broker has an adapter for it.
+- **PostgreSQL:** the database server of the target environment. The broker has its own database and its own role there (section 8.1).
 - **hostops:** the host operation service of the host. It inspects, starts, stops and restarts the granted containers and sends their events (HOSTOPS_SOCKET, section 6.2.2).
 - **Credential daemon:** the credential daemon of maya-creds on the host. It gives the secrets of the granted vault through the socket CREDENTIAL_SOCKET (section 8.4).
 - **Docker engine:** runs the agent containers.
@@ -72,6 +74,7 @@ flowchart TD
     end
     B -->|agent API| A1[Claude server]
     B -->|OpenCode API| A2[OpenCode]
+    B -->|open deletions| DB[(PostgreSQL)]
     B -->|hostops socket| H[hostops]
     B -->|secrets, Unix socket| K[Credential daemon]
     A1 -.->|implements| SC
@@ -94,6 +97,8 @@ flowchart TD
         R --> P1[provider: agent_api]
         R --> P2[provider: opencode]
         API --> CC[container control]
+        API --> DL[deletions]
+        DL --> R
         E --> P1
         E --> P2
         E --> CC
@@ -102,6 +107,7 @@ flowchart TD
     P1 -->|HTTP, SSE| A1[Claude server]
     P2 -->|HTTP, SSE| A2[OpenCode]
     CC -->|hostops socket| H[hostops]
+    DL -->|PostgreSQL protocol| DB[(PostgreSQL)]
 ```
 
 - **api:** HTTP basic authentication, validation of each message against the schema, error answers.
@@ -110,6 +116,7 @@ flowchart TD
   - **agent_api:** passes each call to an agent that implements the agent API.
   - **opencode:** translates each call and each event to and from the OpenCode API (section 6.2.1). A chat is a session of OpenCode. The data of a broker session is in the metadata of its current chat.
 - **container control:** starts, stops, restarts and inspects the container of an agent, and gives its lifecycle events. It uses hostops (section 6.2.2).
+- **deletions:** stores each deletion of a user, a chat or a session, and repeats it until the agent confirms it (section 6.1.1, "Deletions").
 - **event proxy:** opens one upstream stream for each client session stream. It keeps one upstream agent stream for each agent and merges them into the broker stream. It sends the heartbeat.
 - **language:** gives the language of each free text of each agent (section 6.1.1, "Text language"). The event proxy uses it. An agent can give the language of a `status` or a `notice`.
 
@@ -149,18 +156,22 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 | `GET /events` | Broker stream (SSE) for all agents. See "Streams". |
 | `GET /agents/{agent}/models` | `ModelList`: the models of the agent and its DEFAULT_MODEL. A client uses DEFAULT_MODEL as its starting value. See "Session settings". |
 | `GET /agents/{agent}/efforts` | `EffortList`: the efforts of the agent and its DEFAULT_EFFORT. See "Session settings". |
-| `POST /agents/{agent}/sessions` | Body `SessionCreateRequest`: `client` (required), `user` (required), `tools` (optional), `instructions` (optional), and the first chat. The first chat is `chat`, the ID of an existing chat of the user, or a new chat: `workspace` (required), `model` (required), `effort` (optional), `force` (optional, default `false`). A request with both gives `400` `bad_request`. Creates a session. Answer `201` `Session`. A new chat: `404` `workspace_not_found` if the folder does not exist and `force` is `false`; `400` `invalid_setting` for a model or an effort that the agent does not have. An existing chat: `404` `not_found` if it does not exist or belongs to another user; `409` `chat_in_use` if another session has it as current chat or holds it ("Sessions and chats"). `400` `unsupported_tools` for a tool policy that the agent cannot apply, also to an existing chat. `400` `bad_request` for a user ID or a workspace that is not valid. An agent can lose a session that has no command yet when the agent restarts. Its ID then gives `404`. |
+| `POST /agents/{agent}/sessions` | Body `SessionCreateRequest`: `client` (required), `user_id` (required), `tools` (optional), `instructions` (optional), and the first chat. The first chat is `chat`, the ID of an existing chat of the user, or a new chat: `workspace` (required), `model` (required), `effort` (optional), `force` (optional, default `false`). A request with both gives `400` `bad_request`. Creates a session. Answer `201` `Session`. A new chat: `404` `workspace_not_found` if the folder does not exist and `force` is `false`; `400` `invalid_setting` for a model or an effort that the agent does not have. An existing chat: `404` `not_found` if it does not exist or belongs to another user; `409` `chat_in_use` if another session has it as current chat or holds it ("Sessions and chats"). `400` `unsupported_tools` for a tool policy that the agent cannot apply, also to an existing chat. `400` `bad_request` for a user ID or a workspace that is not valid. An agent can lose a session that has no command yet when the agent restarts. Its ID then gives `404`. |
 | `POST /agents/{agent}/sessions/{id}/chat` | Body `ChatSelectRequest`: `chat`, an existing chat of the user of the session, or a new chat with `workspace`, `model`, `effort` and `force` as for a new session. The chat becomes the current chat of the session (KF-04). Answer `Session`. The session stream gets the event `chat`. The current chat again: no change and no event. `409` `busy` in the state `working`. `409` `chat_in_use` if another session has the chat as current chat or holds it ("Sessions and chats"). `404` `not_found` for a chat that does not exist and for a chat of another user: one answer for both. The other errors as for a new session. |
 | `PUT /agents/{agent}/sessions/{id}/settings` | Body `SessionSettingsRequest`: `model`, `effort`, `instructions`, or more than one of them. `model` and `effort` change the current chat. `instructions` change the session. Answer `Session`. `409` `busy` in the state `working`. `400` `invalid_setting` as for a new chat. |
-| `GET /agents/{agent}/sessions?client={client}&user={user}` | `SessionList`: the sessions of the agent that have this client ID. With `user`: only the sessions of this user. `client` is required, `user` is optional. A `user` that is not a user ID gives `400` `bad_request`. The broker reads all sessions from the agent and filters them. |
+| `GET /agents/{agent}/sessions?client={client}&user_id={user_id}` | `SessionList`: the sessions of the agent that have this client ID. With `user_id`: only the sessions of this user. `client` is required, `user_id` is optional. A `user_id` that is not a user ID gives `400` `bad_request`. The broker reads all sessions from the agent and filters them. |
 | `GET /agents/{agent}/sessions/{id}` | `Session` with its current `state` and its current chat. The broker reads it from the agent at each call. |
-| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. In the state `working`, the agent first stops the command as an interrupt does ("Failures"). Then it removes the session. The chat holds no running command. If the command does not stop, the answer is `503` `agent_unavailable` and the session stays. |
-| `GET /agents/{agent}/chats?user={user}` | `ChatList`: the chats of one user. `user` is required. No `user`, or a `user` that is not a user ID, gives `400` `bad_request`. |
-| `DELETE /agents/{agent}/chats/{chat}` | Deletes the chat at the agent. Answer `204` with no body. `409` `chat_in_use` if a session has it as current chat or holds it ("Sessions and chats"). `404` `not_found` for a chat that does not exist. |
+| `DELETE /agents/{agent}/sessions/{id}` | Deletes the session at the agent. The agent closes the session stream. The current chat stays, with `session` `null`: a client can select it later, or delete it. Answer `204` with no body. In the state `working`, the agent first stops the command as an interrupt does ("Failures"). Then it removes the session. The chat holds no running command. If the command does not stop, the session stays and the deletion stays open ("Deletions"). |
+| `GET /agents/{agent}/chats?user_id={user_id}` | `ChatList`: the chats of one user. `user_id` is required. No `user_id`, or a `user_id` that is not a user ID, gives `400` `bad_request`. |
+| `DELETE /agents/{agent}/chats/{chat}` | Deletes the chat at the agent. Answer `204` with no body. `409` `chat_in_use` if a session has it as current chat or holds it ("Sessions and chats"). `404` `not_found` for a chat that does not exist. See "Deletions". |
+| `GET /agents/{agent}/workspaces?user_id={user_id}` | `WorkspaceList`: the names of the workspaces of one user, sorted, also a workspace with no chat. A user with no data gives an empty list. `user_id` is required, as for the list of the chats. |
+| `DELETE /agents/{agent}/users/{user_id}` | Deletes the sessions, the chats and the workspace folders of the user at the agent. A command that runs stops first. Answer `204` with no body, or `202` `Deletion`. A user with no data is no error. A `user_id` that is not a user ID gives `400` `bad_request`. See "Deletions". |
+| `GET /deletions` | `DeletionList`: the open deletions of all agents, the oldest first. |
+| `DELETE /deletions/{deletion}` | Drops an open deletion: the broker does not repeat it. The data stays at the agent. Answer `204` with no body. `404` `not_found` for a deletion that is not open. |
 | `GET /agents/{agent}/sessions/{id}/events` | Session stream (SSE). See "Streams". |
 | `POST /agents/{agent}/sessions/{id}/commands` | Body `CommandRequest`. Starts a command. A text that starts with `/` is a slash command of the agent. The agent replies to a slash command that it does not know with a text that says so. Answer `202` `CommandAccepted`: `accepted`, or `duplicate` for the ID of the last command of the session (runs nothing). `409` `busy` in the state `working`. In the state `stopped`, the agent tries the session again before it runs the command ("Failures"). |
 | `POST /agents/{agent}/sessions/{id}/interrupt` | Stops the command that runs. The session stream gets `notice` `command_dropped` for it, then `state` `idle`. With no command that runs: no action and no start of resources. Answer `SessionResult` with the current state. |
-| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), or `503` `agent_unavailable`. `503` `agent_unavailable` comes when the broker cannot reach the agent or hostops, when the agent refuses the login of the broker (`401`), when hostops gives an error, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
+| Errors | `ErrorResponse` with `400`, `401`, `404`, `409` (`busy` or `chat_in_use`), `503` `agent_unavailable`, or `503` `database_unavailable`. `503` `database_unavailable` comes when the broker cannot reach its database: only for a deletion and for the calls of `/deletions`. `503` `agent_unavailable` comes when the broker cannot reach the agent or hostops, when the agent refuses the login of the broker (`401`), when hostops gives an error, and when the broker stops. `404` also comes when the container of an agent does not exist. An error answer of an agent that is not an `ErrorResponse` gets the error value of its status. The broker waits AGENT_REQUEST_TIMEOUT (10 s) for an agent and DOCKER_CONTROL_TIMEOUT (55 s) for start, stop and restart; then `503`. |
 
 **Sessions and chats.** A session is the work of one client and one user with one agent. A chat is a stored chat of one user in one workspace.
 
@@ -173,7 +184,7 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 - After a change, an agent can let the session hold its chat before, e.g. until it stores the new current chat. A chat that a session holds is not a current chat: each list gives it with `session` `null`. A client cannot see the hold in a list.
 - An agent can refuse a chat that another session holds with `409` `chat_in_use`. This applies to a select, a new session with the chat and `DELETE` of the chat. The session that holds the chat can select it. The hold ends when the agent stores the new current chat, or when the session is deleted. The design of each agent tells if it holds a chat, and when it stores the new current chat.
 - The session stream, the replay of the last reply, the duplicate check of the command ID and the current language ("Text language") belong to the session. A change of the chat does not change them. The replay gives only a reply of the session.
-- The agent stores the sessions and the chats. The broker stores nothing.
+- The agent stores the sessions and the chats. The broker stores only the open deletions ("Deletions").
 - The field `agent` of a session and of a chat is the name of the agent in the configuration of the broker. The broker writes it.
 - Any client can use any session ID and any chat ID. The client ID is not a security measure.
 - A client stores the ID of each session that it uses.
@@ -182,7 +193,7 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 
 - The client names the user in each call that needs one: a new session, the chat list and the user filter of the session list. A user ID that is not valid gives `400` `bad_request`.
 - The broker and the agents do not check who the client is and do not check the user. Nothing separates the users on the agent side (DESIGN-OI-08).
-- The user root is `<workspace root of the agent>/<user>`. A workspace is one folder directly below the user root. The folder of a chat is `<workspace root of the agent>/<user>/<workspace>`.
+- The user root is `<workspace root of the agent>/<user ID>`. A workspace is one folder directly below the user root. The folder of a chat is `<workspace root of the agent>/<user ID>/<workspace>`.
 - `workspace` is a path relative to the user root. `/x`, `./x` and `x` mean the folder `x` below the user root. The user root is not a workspace: `/`, `.` and an empty path give `400` `bad_request`.
 - The agent rejects a nested path, a path with `..`, and a name with a first `.` or a control character (`400` `bad_request`). The agent does not remove or trim a character of a name: e.g. `x/` gives `400`.
 - The design of each agent tells if it detects a symbolic link. The provider `opencode` does not detect one (section 6.2.1).
@@ -190,6 +201,19 @@ HTTP on each address of BROKER_HOST (`0.0.0.0`), port BROKER_PORT (38443). Each 
 - The chats of a user are the chats in the workspaces below the user root. A chat in another folder is no chat of a user. No list gives it.
 - `Chat` gives `workspace` (the relative form, e.g. `x`) and `workspace_path` (the path that the agent uses).
 - No part translates paths in a chat. The chat uses the paths of the agent.
+
+**Deletions.** The deletion of a user, a chat or a session is complete only when the agent confirms it.
+
+- The broker stores the deletion before it calls the agent. It removes the entry when the agent confirms the deletion. An entry that exists is an open deletion.
+- The answer is `204` if the agent confirms the deletion in DELETION_ANSWER_WAIT (10 s). Else it is `202` with the open `Deletion`: the broker accepted the deletion and repeats it.
+- The broker also accepts a deletion for an agent that it cannot reach. If it cannot store the deletion, it answers `503` `database_unavailable` and does not call the agent.
+- An agent can refuse the first try of the deletion of a chat or a session, e.g. with `409` `chat_in_use` or `404` `not_found`. Then the client gets this answer, and no entry stays.
+- In a repeat, `404` for a chat or a session confirms the deletion: the try before can be done without its answer. Each other error answer keeps the deletion open.
+- An error answer to the deletion of a user never confirms it: an agent answers `204` for a user with no data.
+- The wait between two tries starts with DELETION_RETRY_MIN (60 s) and doubles up to DELETION_RETRY_MAX (3600 s). There is no last try.
+- After a restart, the broker tries each open deletion at once.
+- The same deletion again gives the open deletion and starts the next try at once.
+- An open deletion of an agent that the broker does not serve stays open until the broker serves the agent, or a client drops it.
 
 **Session settings.** Each session has a tool policy and instructions. Each chat has a model and an effort. The broker keeps none of them: the agent stores them with the session and with the chat.
 
@@ -295,8 +319,10 @@ An agent implements this API to work with the provider `agent_api`. HTTP (DC-02)
 | `POST /sessions/{id}/chat` | As `POST /agents/{agent}/sessions/{id}/chat`. |
 | `PUT /sessions/{id}/settings` | As `PUT /agents/{agent}/sessions/{id}/settings`. |
 | `GET /sessions` | `SessionList` with all sessions of the agent. No filter. |
-| `GET /chats?user={user}` | As `GET /agents/{agent}/chats`. `user` is required. |
-| `DELETE /chats/{chat}` | As `DELETE /agents/{agent}/chats/{chat}`. |
+| `GET /chats?user_id={user_id}` | As `GET /agents/{agent}/chats`. `user_id` is required. |
+| `DELETE /chats/{chat}` | As `DELETE /agents/{agent}/chats/{chat}`, without `202`. |
+| `GET /workspaces?user_id={user_id}` | As `GET /agents/{agent}/workspaces`. |
+| `DELETE /users/{user_id}` | Deletes the sessions, the chats and the workspace folders of the user. Answer `204` with no body after the end of the deletion, also for a user with no data. |
 | `GET /sessions/{id}`, `DELETE /sessions/{id}` | As in section 6.1.1. |
 | `GET /sessions/{id}/events` | Session stream, as in section 6.1.1. |
 | `POST /sessions/{id}/commands`, `POST /sessions/{id}/interrupt` | As in section 6.1.1. |
@@ -304,12 +330,13 @@ An agent implements this API to work with the provider `agent_api`. HTTP (DC-02)
 Rules for an agent:
 
 - The agent follows the session states and the failures of section 6.1.1.
-- The client library has the contract suite of this API (`gustav_agent_broker_client.contract`, `run_contract`). An agent runs it against its own code. The tests of the broker run it against their fake agent. The suite makes sessions and chats of the users `contract` and `contract-other` in the workspaces `contract` and `contract-second`, with `force`. A case waits CONTRACT_EVENT_WAIT (10 s) for an event, and for the state `idle` after an interrupt.
+- The client library has the contract suite of this API (`gustav_agent_broker_client.contract`, `run_contract`). An agent runs it against its own code. The tests of the broker run it against their fake agent. The suite makes sessions and chats of the users `contract` and `contract-other`, and of users with a random ID, in the workspaces `contract` and `contract-second`, with `force`. A case waits CONTRACT_EVENT_WAIT (10 s) for an event, and for the state `idle` after an interrupt.
 - The agent stores the client ID, the user, the tool policy and the instructions with the session. It stores the user, the workspace, the model and the effort with the chat.
 - The session ID does not change during the life of a session, also when its current chat changes.
 - `DELETE /sessions/{id}` removes only the session. `DELETE /chats/{chat}` removes the stored chat.
 - An agent can let a session hold its chat before after a change of the chat (section 6.1.1, "Sessions and chats"). Then the agent gives that chat with `session` `null`, and it can refuse it for another session with `409` `chat_in_use`. The contract suite passes with a hold and without one: it uses a chat before of a session only from that session.
 - `DELETE /sessions/{id}` of a working session stops the command first, as an interrupt does. The agent writes no data of the deleted session after its deletion, also not at the end of the stopped command.
+- `DELETE /users/{user_id}` stops each command of the user first. A repeat after a partial deletion completes it. The agent continues the deletion if the broker goes away. The broker waits USER_DELETE_TIMEOUT (300 s) for the answer.
 - `/clear` gives the session a new current chat in the workspace of the chat before, and the event `chat`. The contract suite checks it.
 - In a `Session` and in a `Chat`, the agent writes its own name into `agent`. The broker replaces it with the name in its configuration, also in the chat of a `chat` event.
 - A `reply` event of the agent API has no field `language` (section 8.2). The broker gives it (section 6.1.1). In a `status` and a `notice`, the field `language` is optional for the agent (section 6.1.1, "Text language").
@@ -322,7 +349,7 @@ Rules for an agent:
 
 | Part | Interface |
 | --- | --- |
-| Broker client | Made with the broker URL, the login and a client ID. Lists the agents. Starts, stops and restarts an agent. Reads and sets the configuration of an agent. Gives the events of the broker stream. Lists the models and the efforts of an agent. Lists the sessions of its client ID, optionally of one user. Lists the chats of a user. Creates a session (user, first chat, optional tool policy, optional instructions) and returns a session client. Reads a session. Changes the settings of a session. Changes the current chat of a session. Returns a session client for a known session ID. Deletes a session. Deletes a chat. |
+| Broker client | Made with the broker URL, the login and a client ID. Lists the agents. Starts, stops and restarts an agent. Reads and sets the configuration of an agent. Gives the events of the broker stream. Lists the models and the efforts of an agent. Lists the sessions of its client ID, optionally of one user. Lists the chats and the workspaces of a user. Creates a session (user ID, first chat, optional tool policy, optional instructions) and returns a session client. Reads a session. Changes the settings of a session. Changes the current chat of a session. Returns a session client for a known session ID. Deletes a session, a chat or a user. Lists and drops the open deletions. |
 | Session client | Sends a command. Sends an interrupt. Changes the model or the effort of its current chat, or its instructions. Changes its current chat. Gives the events of the session stream. Closes. |
 
 - A program makes a broker client with the broker URL (`http://...`), the username, the password and its client ID. One process can hold several broker clients.
@@ -335,6 +362,7 @@ Rules for an agent:
 - The client tries again after a `503` and when the broker is not reachable.
 - An event that breaks the schema comes as `InvalidEvent`. The stream continues.
 - The first chat of a new session and a new current chat are a `NewChat` (workspace, model, optional effort, `force`) or an `ExistingChat` (the chat ID).
+- A delete call gives nothing for a deletion that is done, and the `Deletion` for an open deletion.
 - An error answer raises a subclass of `BrokerError`, e.g. `BusyError`, `ChatInUseError` or `WorkspaceNotFoundError`.
 - Close stops the reconnect. The close of a broker client also closes each of its session clients.
 - The session client and the broker client wait RECONNECT_INTERVAL (5 s) between two tries to connect.
@@ -364,6 +392,7 @@ The `run.sh` of a component keeps its venv in `.local_assets/venv` of the compon
 | provider | Each operation of section 6.1.1 for one kind of agent: `agent_api` passes it to the agent API (section 6.1.2), `opencode` translates it (section 6.2.1) | router, event proxy |
 | container control | Start, stop, restart and inspect a container, and its lifecycle events, through hostops (section 6.2.2) | api, event proxy |
 | event proxy | The upstream streams, the client streams, the broker stream | api |
+| deletions | Store, repeat, list and drop a deletion | api |
 | language | The language of each free text of an agent: the detection and the current language of each session | event proxy |
 
 #### 6.2.1 Provider `opencode`
@@ -379,10 +408,12 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 | Change the chat | The session data moves to the new chat. An existing chat gets the tool policy ("Tools") and `metadata.session` with `PATCH /api/session/{chat}`. A new chat is made as for a new session. Then `PATCH /api/session/{chat}` removes `metadata.session` from the chat before. `instructions_sent` becomes false: the model of the new chat did not get the instructions. Each open session stream of the session follows the new chat and gives the event `chat`. |
 | Change the settings | `POST /api/session/{chat}/model` with the new model. Instructions that differ from the instructions of the session: `PATCH /api/session/{chat}` with the full `metadata`, the new `instructions` and `instructions_sent` false. `409` `busy` in the state `working`. |
 | List sessions | `GET /api/session`, all pages (`cursor.next`), without the child sessions. Each chat in the folder of a user with valid session data in `metadata.session` gives one session. |
-| List chats | `GET /api/session` as for the sessions. The chats of a user are the sessions of OpenCode in a folder `<OPENCODE_WORKSPACE_ROOT>/<user>/<workspace>`. The folder decides, not the metadata: a chat that another tool made in such a folder is a chat of the user, with `session` `null`. A session of OpenCode in another folder is no chat of a user. |
+| List chats | `GET /api/session` as for the sessions. The chats of a user are the sessions of OpenCode in a folder `<OPENCODE_WORKSPACE_ROOT>/<user ID>/<workspace>`. The folder decides, not the metadata: a chat that another tool made in such a folder is a chat of the user, with `session` `null`. A session of OpenCode in another folder is no chat of a user. |
 | Read a session | `GET /api/session/{chat}` of the current chat. The state is `working` while `time.busy` is later than `time.idle`, else `idle`. |
 | Delete a session | A `working` chat first gets `POST /api/session/{chat}/interrupt`. The provider checks the state of the chat each INTERRUPT_POLL (0.1 s) for up to INTERRUPT_WAIT (10 s). Then each open session stream gives `notice` `command_dropped` for the running command and `state` `idle`, if it did not give the end of the command yet. A failed interrupt or a turn that does not end gives `503` `agent_unavailable`, and the session stays. Then `PATCH /api/session/{chat}` removes `metadata.session` from the current chat. Each open session stream of the session ends. |
 | Delete a chat | `DELETE /api/session/{chat}`. |
+| List the workspaces | `GET /api/fs/list?path=<user root>`: each entry with the type `directory` and a valid name of a workspace. `404` gives an empty list. |
+| Delete a user | The deletion of each session of the user, then of each chat of the user, as above. Then `POST /api/shell` with `{"command": "rm -rf -- <user root>"}`. The provider checks the folder as for a new folder, for up to USER_DELETE_TIMEOUT (300 s). A folder that is still there gives `503` `agent_unavailable`. The provider refuses the deletion if OPENCODE_WORKSPACE_ROOT is `/`. |
 | Session stream | The `state` from `GET /api/session/{chat}` of the current chat; the reply replay from `GET /api/session/{chat}/context`; then the live events of `GET /api/event` with the `sessionID` of the current chat. The replay gives only a turn that ended after the chat became the current chat of the session. A stream of a `working` session with no running command (e.g. after a restart of the broker) takes the command ID from the last user message of the context. |
 | Send a command | The ID of the last command of the session (`last_command`) gives `duplicate`. The provider records the command as the running command of the chat. Then `POST /api/session/{chat}/prompt` with `id`: `msg_` and the hex digits of the command ID, and `text`. OpenCode has no system prompt for one session: if the session has instructions that are not empty and `instructions_sent` is not true, the `text` is the instructions, an empty line and the text of the command. After the prompt, the provider writes `last_command` and `instructions_sent` with `PATCH /api/session/{chat}`. OpenCode can drop the instructions when it compacts the context. A refused prompt removes the record. The same ID again gives `409` at OpenCode: the provider answers `duplicate`. `409` `busy` in the state `working`. |
 | Interrupt | `POST /api/session/{chat}/interrupt`. |
@@ -414,7 +445,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - A workspace is one folder directly below the user root. An empty name, a name with `/`, a first `.` or a control character gives `400` `bad_request`.
 - The provider follows the session states and the failures of section 6.1.1. It gives no `stopped`: OpenCode continues each session.
 - The provider gives the event `chat` only for a change by a client. It has no failed resume, and it does not see a `/clear`.
-- The provider makes one change of the sessions and the chats at a time: a new session, a change of the chat, a change of the settings, a command, the deletion of a session or of a chat.
+- The provider makes one change of the sessions and the chats at a time: a new session, a change of the chat, a change of the settings, a command, the deletion of a session or of a chat. The deletion of a user is a sequence of such changes.
 - The provider holds no chat before (section 6.1.1, "Sessions and chats"): no session uses a chat that a list gives with `session` `null`.
 - A select and a deletion of a chat accept only a chat in the folder of a user, and no child session of OpenCode (`parentID`): else `404` `not_found`.
 - A list of OpenCode with more than PAGE_COUNT_MAX (100) pages gives `503` `agent_unavailable`.
@@ -422,7 +453,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 - The running command of a chat ends when the chat becomes the current chat of another session or no session. A stream of a `working` chat takes the command ID from the context only if it is the last command of the session.
 - A failed write of `last_command` after an accepted prompt does not refuse the command. The provider keeps the ID in memory.
 
-**Session data.** The metadata of the current chat holds the data of the session in `metadata.session`: `id`, `client`, `user`, `tools`, `instructions` (if the client gave them), `instructions_sent`, `last_command` and `selected_at` (the time in ms when the chat became the current chat).
+**Session data.** The metadata of the current chat holds the data of the session in `metadata.session`: `id`, `client`, `user_id`, `tools`, `instructions` (if the client gave them), `instructions_sent`, `last_command` and `selected_at` (the time in ms when the chat became the current chat).
 
 - The provider keeps an index session ID → current chat in memory. It makes the index again from `GET /api/session` at each list, at the first change after its start, and for a session ID that the index does not know.
 - A list replaces the index only if no change started, ended or wrote the index during the list: an older snapshot never replaces a newer change.
@@ -529,8 +560,8 @@ sequenceDiagram
     participant C as Session client
     participant B as Broker service
     participant A as Claude server
-    C->>B: GET /agents/a/chats?user=u
-    B->>A: GET /chats?user=u
+    C->>B: GET /agents/a/chats?user_id=u
+    B->>A: GET /chats?user_id=u
     A-->>B: ChatList
     B-->>C: ChatList
     C->>B: POST /agents/a/sessions/s/chat {chat}
@@ -577,16 +608,49 @@ sequenceDiagram
 sequenceDiagram
     participant B as Broker service
     participant K as Credential daemon
+    participant P as PostgreSQL
     participant A as Claude server
     participant O as OpenCode
     participant D as hostops
     B->>B: read the configuration and the local file
     B->>K: get each configured secret
     K-->>B: the secrets
+    loop until the database answers
+        B->>P: connect, update the schema
+    end
     B->>B: open the port
     B->>A: GET /events
     B->>O: GET /api/event
     B->>D: containers.watch for each agent container
+    B->>P: read the open deletions
+    B->>A: repeat each open deletion
+```
+
+### KF-07 — Deletion of a user
+
+- **Story, requirements or operations:** `DELETE /agents/{agent}/users/{user_id}`
+
+```mermaid
+sequenceDiagram
+    participant C as Client program
+    participant B as Broker service
+    participant P as PostgreSQL
+    participant A as Claude server
+    C->>B: DELETE /agents/a/users/u
+    B->>P: store the deletion
+    B->>A: DELETE /users/u
+    alt the agent confirms in DELETION_ANSWER_WAIT
+        A-->>B: 204
+        B->>P: remove the deletion
+        B-->>C: 204
+    else no confirmation
+        B-->>C: 202 Deletion
+        loop until the agent confirms
+            B->>A: DELETE /users/u
+        end
+        A-->>B: 204
+        B->>P: remove the deletion
+    end
 ```
 
 ## 8. Data model
@@ -594,6 +658,7 @@ sequenceDiagram
 ### 8.1 State
 
 - On disk: no state (DC-01).
+- In the database: the open deletions (table `deletions`: ID, agent, kind, target, time of the request, number of tries, last error) and the numbers of the applied schema updates (table `schema_updates`). At the start, the service waits for the database and applies each schema update that is missing. A database with an update of a later version stops the start.
 - In memory: the open client streams, the upstream stream of each one, one agent stream for each agent, and the open command and the current language of each session. The provider `opencode`: the index session → current chat, the open session streams and the last command of each session, the IDs of deleted sessions, and the running command and the time of the last background result of each chat (section 6.2.1).
 
 ### 8.2 Message schemas
@@ -622,6 +687,8 @@ sequenceDiagram
 | `streams.heartbeat_interval_s` | HEARTBEAT_INTERVAL |
 | `streams.queue_limit` | STREAM_QUEUE_LIMIT of the broker |
 | `docker.hostops` | HOSTOPS_SOCKET |
+| `database.host`, `database.port`, `database.name`, `database.role` | DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_ROLE |
+| `deletions.retry_min_s`, `deletions.retry_max_s` | DELETION_RETRY_MIN, DELETION_RETRY_MAX |
 | `language.languages`, `language.threshold`, `language.min_words` | LANGUAGES, LANGUAGE_THRESHOLD, LANGUAGE_MIN_WORDS |
 | `credentials.vault`, `credentials.socket`, `credentials.secrets` | VAULT, CREDENTIAL_SOCKET, and the system, the key and the environment variable of each secret. The local file gives the vault and the system of each secret |
 
@@ -654,6 +721,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | API login | `username` and `password` | `GUSTAV_AGENT_BROKER_API_USERNAME`, `GUSTAV_AGENT_BROKER_API_PASSWORD` | Broker service |
 | OpenCode password | `password` | `GUSTAV_AGENT_BROKER_OPENCODE_PASSWORD` | Provider `opencode` |
 | Login at the agent `claude` | `username` and `password` | `GUSTAV_AGENT_BROKER_CLAUDE_USERNAME`, `GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD` | Only the agent `claude` (provider `agent_api`) gets it: HTTP basic authentication in each request to the agent. A `401` of the agent gives `503` `agent_unavailable` |
+| Database password | `password` | `GUSTAV_AGENT_BROKER_DATABASE_PASSWORD` | Component deletions: the login of DATABASE_ROLE |
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
@@ -682,12 +750,15 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
 - The service writes its log lines to the standard error output. The image gives the commit, its date and its subject in `GUSTAV_AGENT_BROKER_COMMIT`, `GUSTAV_AGENT_BROKER_COMMIT_DATE` and `GUSTAV_AGENT_BROKER_COMMIT_SUBJECT`.
+- The deployment project of the host makes the database and the role of the broker on the PostgreSQL server, with the database password of the vault. The server is a container in the network `gustav`.
 - First start on a host: put the secrets into the vault, or into the env file. Then deploy the release with `deploy.sh`.
 
 | Dependency | Container | Use |
 | --- | --- | --- |
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
+| PostgreSQL 19 | Broker service | The open deletions |
+| psycopg 3 | Broker service | The client of PostgreSQL |
 | cryptography | Broker service | A dependency of maya-creds |
 | hostops (maya_hostops), client wheel `maya-hostops-client` 0.0.3 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
@@ -709,6 +780,14 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | LOG_LEVEL | `INFO` | — | `log.level` | Lowest level of the log lines of the broker: `ERROR`, `WARNING`, `INFO` or `DEBUG` |
 | HEARTBEAT_INTERVAL | 15 | s | `streams.heartbeat_interval_s` | Idle time before a heartbeat line |
 | AGENT_REQUEST_TIMEOUT | 10 | s | — | Wait for an answer of an agent |
+| DATABASE_HOST | `postgres` | — | `database.host` | Name of the container of PostgreSQL |
+| DATABASE_PORT | 5432 | — | `database.port` | Port of PostgreSQL |
+| DATABASE_NAME | `gustav_agent_broker` | — | `database.name` | Database of the broker |
+| DATABASE_ROLE | `gustav_agent_broker` | — | `database.role` | Role of the broker in PostgreSQL |
+| DELETION_ANSWER_WAIT | 10 | s | — | Wait of a delete call for the confirmation of the agent |
+| DELETION_RETRY_MIN | 60 | s | `deletions.retry_min_s` | First wait between two tries of a deletion |
+| DELETION_RETRY_MAX | 3600 | s | `deletions.retry_max_s` | Longest wait between two tries of a deletion |
+| USER_DELETE_TIMEOUT | 300 | s | — | Wait for the deletion of a user at an agent |
 | DOCKER_INSPECT_TIMEOUT | 10 | s | — | Wait for the connection to hostops and for the inspect of a container |
 | DOCKER_CONTROL_TIMEOUT | 55 | s | — | Wait for start, stop and restart of a container |
 | REQUEST_TIMEOUT | 15 | s | — | Wait of the client library for an answer of the broker, except start, stop and restart |

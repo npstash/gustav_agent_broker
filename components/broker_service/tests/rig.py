@@ -17,12 +17,14 @@ from docker_host import DockerHost
 from fake_agent import FakeAgent
 from maya_hostops_client.fake import async_fake_hostops
 from maya_creds import CredentialStore, FakeSecret
+import postgres_server
 from yarl import URL
 
 import gustav_agent_broker_client as abc_
 from gustav_agent_broker_service.app import Broker
 from gustav_agent_broker_service.hostops import HostopsEngine
-from gustav_agent_broker_service.settings import AgentSettings, Credentials, SecretName, SecretRef, Settings
+from gustav_agent_broker_service.settings import (AgentSettings, Credentials, DatabaseSettings, SecretName, SecretRef,
+                                                  Settings)
 
 USERNAME = "broker-user"
 PASSWORD = "broker-test-password"
@@ -44,11 +46,14 @@ CREDENTIALS = Credentials(vault=VAULT, socket="/run/example/maya-creds-vaultkeep
                                           env="GUSTAV_AGENT_BROKER_CLAUDE_USERNAME"),
     SecretName.CLAUDE_PASSWORD: SecretRef(system="Example Claude 01", key="password",
                                           env="GUSTAV_AGENT_BROKER_CLAUDE_PASSWORD"),
+    SecretName.DATABASE_PASSWORD: SecretRef(system="Example Database 01", key="password",
+                                            env="GUSTAV_AGENT_BROKER_DATABASE_PASSWORD"),
 })
 # The values of the fake credential store for each secret of CREDENTIALS.
 SECRET_VALUES = {SecretName.API_USERNAME: USERNAME, SecretName.API_PASSWORD: PASSWORD,
                  SecretName.OPENCODE_PASSWORD: OPENCODE_PASSWORD, SecretName.CLAUDE_USERNAME: CLAUDE_USERNAME,
-                 SecretName.CLAUDE_PASSWORD: CLAUDE_PASSWORD}
+                 SecretName.CLAUDE_PASSWORD: CLAUDE_PASSWORD,
+                 SecretName.DATABASE_PASSWORD: postgres_server.PASSWORD}
 # The header Authorization of the broker at the agent claude.
 CLAUDE_AUTHORIZATION = "Basic " + base64.b64encode(f"{CLAUDE_USERNAME}:{CLAUDE_PASSWORD}".encode()).decode()
 FAKE_SECRETS = [FakeSecret(vault=VAULT, system=CREDENTIALS.secrets[name].system, key=CREDENTIALS.secrets[name].key,
@@ -63,7 +68,10 @@ def settings_for(agent: FakeAgent, *, heartbeat_interval: float = NO_TIMEOUT,
                 AgentSettings("opencode", "opencode", "http://127.0.0.1:1", "opencode", enabled=False)),
         hosts=("127.0.0.1",), port=0, heartbeat_interval=heartbeat_interval, queue_limit=queue_limit,
         hostops_socket=HOSTOPS_SOCKET, reconnect_interval=RECONNECT, agent_request_timeout=2.0,
-        docker_inspect_timeout=2.0, docker_control_timeout=2.0, credentials=CREDENTIALS)
+        docker_inspect_timeout=2.0, docker_control_timeout=2.0, credentials=CREDENTIALS,
+        database=DatabaseSettings(host="127.0.0.1", port=postgres_server.current_port(), name=postgres_server.DATABASE,
+                                  role=postgres_server.ROLE),
+        deletion_answer_wait=3.0, deletion_retry_min=0.1, deletion_retry_max=0.4)
 
 
 @dataclass

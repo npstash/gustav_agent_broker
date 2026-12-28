@@ -2,7 +2,7 @@
 
 Each case sends requests to one agent and checks the answers against the schema and the rules
 of the agent API. ``run_contract`` gives the names of the cases that failed, with the reason.
-The agent must accept new chats of the users ``user`` and ``other_user`` in the workspace
+The agent must accept new chats of the users ``user_id`` and ``other_user_id`` in the workspace
 ``workspace`` with ``force``.
 """
 from __future__ import annotations
@@ -30,13 +30,13 @@ class ContractError(Exception):
 class Agent:
     """The agent under test at ``base_url``, e.g. ``http://127.0.0.1:38444``, and the users of the cases."""
 
-    def __init__(self, http: aiohttp.ClientSession, base_url: str, workspace: str, user: str = "contract",
-                 other_user: str = "contract-other"):
+    def __init__(self, http: aiohttp.ClientSession, base_url: str, workspace: str, user_id: str = "contract",
+                 other_user_id: str = "contract-other"):
         self.http = http
         self.base_url = base_url.rstrip("/")
         self.workspace = workspace
-        self.user = user
-        self.other_user = other_user
+        self.user_id = user_id
+        self.other_user_id = other_user_id
 
     async def call(self, method: str, path: str, body: JsonObject | None = None) -> tuple[int, JsonValue]:
         async with self.http.request(method, self.base_url + path, json=body) as answer:
@@ -54,38 +54,38 @@ class Agent:
         """The fields of a new chat in the workspace of the cases."""
         return {"workspace": self.workspace, "force": True, "model": await self.default_model()}
 
-    async def new_session(self, extra: JsonObject | None = None, user: str | None = None) -> JsonObject:
-        """A new session of ``user`` (default: the user of the cases) with a new chat."""
-        owner = user if user is not None else self.user
-        request: JsonObject = {"client": "contract", "user": owner, **await self.new_chat()}
+    async def new_session(self, extra: JsonObject | None = None, user_id: str | None = None) -> JsonObject:
+        """A new session of ``user_id`` (default: the user of the cases) with a new chat."""
+        owner = user_id if user_id is not None else self.user_id
+        request: JsonObject = {"client": "contract", "user_id": owner, **await self.new_chat()}
         status, body = await self.call("POST", "/sessions", {**request, **(extra or {})})
         expect(status == 201, f"POST /sessions gave {status}, not 201")
         session = checked("Session", body)
         expect(session.get("state") == "idle", f"a new session has the state {session.get('state')}")
-        expect(session.get("user") == owner, f"a new session has the user {session.get('user')}")
+        expect(session.get("user_id") == owner, f"a new session has the user {session.get('user')}")
         current = session_chat(session)
         expect(current.get("session") == session.get("id"), "the current chat does not name its session")
-        expect(current.get("user") == owner, "the current chat does not have the user of the session")
+        expect(current.get("user_id") == owner, "the current chat does not have the user of the session")
         expect(current.get("workspace") == self.workspace, f"a new chat has the workspace {current.get('workspace')}")
         return session
 
     async def new_session_id(self) -> str:
         return str((await self.new_session())["id"])
 
-    async def chats(self, user: str) -> list[JsonObject]:
+    async def chats(self, user_id: str) -> list[JsonObject]:
         """The chats of a user, from GET /chats."""
-        code, body = await self.call("GET", f"/chats?user={user}")
+        code, body = await self.call("GET", f"/chats?user_id={user_id}")
         expect(code == 200, f"GET /chats gave {code}")
         chats = checked("ChatList", body)["chats"]
         if not isinstance(chats, list):
             raise ContractError("the chat list is not a list")
-        expect(all(isinstance(chat, dict) and chat.get("user") == user for chat in chats),
+        expect(all(isinstance(chat, dict) and chat.get("user_id") == user_id for chat in chats),
                "the chat list of a user has a chat of another user")
         return [chat for chat in chats if isinstance(chat, dict)]
 
-    async def chat(self, user: str, chat_id: str) -> JsonObject | None:
+    async def chat(self, user_id: str, chat_id: str) -> JsonObject | None:
         """The chat ``chat_id`` in the chat list of the user, or None."""
-        return next((chat for chat in await self.chats(user) if chat.get("id") == chat_id), None)
+        return next((chat for chat in await self.chats(user_id) if chat.get("id") == chat_id), None)
 
     async def select(self, session_id: str, request: JsonObject) -> tuple[int, JsonValue]:
         """POST /sessions/{id}/chat."""
@@ -201,7 +201,7 @@ async def session_create_list_read(agent: Agent) -> None:
 
 
 async def nested_workspace(agent: Agent) -> None:
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "workspace": "a/b",
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "workspace": "a/b",
                                                         "force": True, "model": await agent.default_model()})
     expect_error(code, body, 400, "bad_request", "a nested workspace")
 
@@ -209,19 +209,19 @@ async def nested_workspace(agent: Agent) -> None:
 async def user_root_is_not_a_workspace(agent: Agent) -> None:
     model = await agent.default_model()
     for workspace in (".", "/", "./"):
-        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user,
+        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id,
                                                             "workspace": workspace, "force": True, "model": model})
         expect_error(code, body, 400, "bad_request", f"the workspace {workspace!r}")
 
 
 async def user_is_required_and_checked(agent: Agent) -> None:
     chat = await agent.new_chat()
-    for user in ("", "Upper", "a b", "x" * 33, "a/b", "a\n", ".."):
-        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": user, **chat})
-        expect_error(code, body, 400, "bad_request", f"a session of the user {user!r}")
+    for user_id in ("", "Upper", "a b", "x" * 33, "a/b", "a\n", ".."):
+        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": user_id, **chat})
+        expect_error(code, body, 400, "bad_request", f"a session of the user {user_id!r}")
     code, body = await agent.call("POST", "/sessions", {"client": "contract", **chat})
     expect_error(code, body, 400, "bad_request", "a session with no user")
-    for query in ("", "?user=", "?user=Upper"):
+    for query in ("", "?user_id=", "?user_id=Upper"):
         code, body = await agent.call("GET", f"/chats{query}")
         expect_error(code, body, 400, "bad_request", f"GET /chats{query}")
 
@@ -256,18 +256,18 @@ async def delete_session_keeps_the_chat(agent: Agent) -> None:
     session = await agent.new_session()
     session_id = str(session["id"])
     chat_id = str(session_chat(session)["id"])
-    listed = await agent.chat(agent.user, chat_id)
+    listed = await agent.chat(agent.user_id, chat_id)
     expect(listed is not None and listed.get("session") == session_id, "GET /chats does not name the session")
     code, _ = await agent.call("DELETE", f"/sessions/{session_id}")
     expect(code == 204, f"DELETE gave {code}, not 204")
     code, body = await agent.call("GET", f"/sessions/{session_id}")
     expect_error(code, body, 404, "not_found", "a deleted session")
-    kept = await agent.chat(agent.user, chat_id)
+    kept = await agent.chat(agent.user_id, chat_id)
     expect(kept is not None, "the delete of a session deleted its chat")
     expect(kept is not None and kept.get("session") is None, "the chat of a deleted session names a session")
     code, _ = await agent.call("DELETE", f"/chats/{chat_id}")
     expect(code == 204, f"DELETE /chats/{{chat}} gave {code}, not 204")
-    expect(await agent.chat(agent.user, chat_id) is None, "a deleted chat is in GET /chats")
+    expect(await agent.chat(agent.user_id, chat_id) is None, "a deleted chat is in GET /chats")
     code, body = await agent.call("DELETE", f"/chats/{chat_id}")
     expect_error(code, body, 404, "not_found", "DELETE of a deleted chat")
 
@@ -289,7 +289,7 @@ async def new_chat_gives_a_chat_event(agent: Agent) -> None:
         event_body = await stream.next_of("chat")
         expect(event_body.get("session") == session_id, "the chat event does not have the session")
         expect(session_chat(event_body).get("id") == second.get("id"), "the chat event does not have the new chat")
-        old = await agent.chat(agent.user, first)
+        old = await agent.chat(agent.user_id, first)
         expect(old is not None and old.get("session") is None, "the old chat still names the session")
         code, body = await agent.select(session_id, {"chat": first})
         expect(code == 200, f"the select of the old chat gave {code}")
@@ -318,7 +318,7 @@ async def clear_gives_a_new_chat(agent: Agent) -> None:
     code, body = await agent.call("GET", f"/sessions/{session_id}")
     expect(code == 200 and session_chat(checked("Session", body)).get("id") == new.get("id"),
            "the session does not have the chat of /clear")
-    old = await agent.chat(agent.user, first)
+    old = await agent.chat(agent.user_id, first)
     expect(old is not None and old.get("session") is None, "the chat before /clear still names the session")
 
 
@@ -328,28 +328,28 @@ async def chat_in_use(agent: Agent) -> None:
     other = await agent.new_session()
     code, body = await agent.select(str(other["id"]), {"chat": taken})
     expect_error(code, body, 409, "chat_in_use", "the select of a chat of another session")
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": taken})
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "chat": taken})
     expect_error(code, body, 409, "chat_in_use", "a new session with a chat of another session")
     code, body = await agent.call("DELETE", f"/chats/{taken}")
     expect_error(code, body, 409, "chat_in_use", "DELETE of a current chat")
     code, _ = await agent.call("DELETE", f"/sessions/{owner['id']}")
     expect(code == 204, f"DELETE of a session gave {code}, not 204")
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": taken})
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "chat": taken})
     expect(code == 201, f"a new session with a chat that no session has gave {code}, not 201")
     expect(session_chat(checked("Session", body)).get("id") == taken, "the new session does not have the chat")
 
 
 async def chat_of_another_user_is_not_found(agent: Agent) -> None:
-    foreign = await agent.new_session(user=agent.other_user)
+    foreign = await agent.new_session(user_id=agent.other_user_id)
     foreign_chat = str(session_chat(foreign)["id"])
     code, _ = await agent.call("DELETE", f"/sessions/{foreign['id']}")
     expect(code == 204, f"DELETE of a session gave {code}, not 204")
-    expect(await agent.chat(agent.user, foreign_chat) is None, "the chat list of a user has a chat of another user")
+    expect(await agent.chat(agent.user_id, foreign_chat) is None, "the chat list of a user has a chat of another user")
     session = await agent.new_session()
     for chat_id in (foreign_chat, "no-such-chat"):
         code, body = await agent.select(str(session["id"]), {"chat": chat_id})
         expect_error(code, body, 404, "not_found", f"the select of the chat {chat_id}")
-        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": chat_id})
+        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "chat": chat_id})
         expect_error(code, body, 404, "not_found", f"a new session with the chat {chat_id}")
 
 
@@ -367,19 +367,19 @@ async def chat_select_is_busy_while_a_command_runs(agent: Agent) -> None:
 
 async def workspace_traversal_is_refused(agent: Agent) -> None:
     model = await agent.default_model()
-    for workspace in ("..", f"../{agent.other_user}/{agent.workspace}", f"{agent.workspace}/..", "a/../b",
+    for workspace in ("..", f"../{agent.other_user_id}/{agent.workspace}", f"{agent.workspace}/..", "a/../b",
                       f"{agent.workspace}/", f"{agent.workspace}\n"):
-        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user,
+        code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id,
                                                             "workspace": workspace, "force": True, "model": model})
         expect_error(code, body, 400, "bad_request", f"the workspace {workspace!r}")
     session = await agent.new_session()
     path = str(session_chat(session).get("workspace_path"))
-    expect(path.endswith(f"/{agent.user}/{agent.workspace}"),
+    expect(path.endswith(f"/{agent.user_id}/{agent.workspace}"),
            f"the folder {path} of a chat does not end with <user>/<workspace>")
 
 
 async def chat_of_another_user_in_use_is_not_found(agent: Agent) -> None:
-    foreign = await agent.new_session(user=agent.other_user)      # its session keeps the chat
+    foreign = await agent.new_session(user_id=agent.other_user_id)      # its session keeps the chat
     foreign_chat = str(session_chat(foreign)["id"])
     session_id = await agent.new_session_id()
     code, missing = await agent.select(session_id, {"chat": "no-such-chat"})
@@ -387,14 +387,14 @@ async def chat_of_another_user_in_use_is_not_found(agent: Agent) -> None:
     code, body = await agent.select(session_id, {"chat": foreign_chat})
     expect_error(code, body, 404, "not_found", "the select of a current chat of another user")
     expect(body == missing, "a chat of another user and a missing chat give different answers")
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": foreign_chat})
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "chat": foreign_chat})
     expect_error(code, body, 404, "not_found", "a new session with a current chat of another user")
 
 
 async def missing_folder_needs_force(agent: Agent) -> None:
     folder = f"contract-missing-{uuid.uuid4().hex[:12]}"
     model = await agent.default_model()
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "workspace": folder,
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "workspace": folder,
                                                         "force": False, "model": model})
     expect_error(code, body, 404, "workspace_not_found", "a new chat in a missing folder without force")
     session_id = await agent.new_session_id()
@@ -404,9 +404,9 @@ async def missing_folder_needs_force(agent: Agent) -> None:
 
 async def create_needs_one_chat_choice(agent: Agent) -> None:
     model = await agent.default_model()
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user})
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id})
     expect_error(code, body, 400, "bad_request", "a new session with no chat")
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user, "chat": "x",
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id, "chat": "x",
                                                         "workspace": agent.workspace, "model": model})
     expect_error(code, body, 400, "bad_request", "a new session with an existing chat and a new chat")
 
@@ -507,7 +507,7 @@ async def session_settings(agent: Agent) -> None:
 
 
 async def model_is_required(agent: Agent) -> None:
-    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user": agent.user,
+    code, body = await agent.call("POST", "/sessions", {"client": "contract", "user_id": agent.user_id,
                                                         "workspace": agent.workspace, "force": True})
     expect_error(code, body, 400, "bad_request", "a session with no model")
 
@@ -521,11 +521,63 @@ async def delete_of_a_working_session(agent: Agent) -> None:
     expect(code == 202, f"a command gave {code}, not 202")
     code, _ = await agent.call("DELETE", f"/sessions/{session_id}")
     expect(code == 204, f"DELETE of a working session gave {code}, not 204")
-    listed = await agent.chat(agent.user, chat_id)
+    listed = await agent.chat(agent.user_id, chat_id)
     expect(listed is not None and listed.get("session") is None, "the chat of a deleted working session names a session")
-    code, body = await agent.call("POST", f"/sessions", {"client": "contract", "user": agent.user, "chat": chat_id})
+    code, body = await agent.call("POST", f"/sessions", {"client": "contract", "user_id": agent.user_id, "chat": chat_id})
     expect(code == 201, f"a new session with the chat of a deleted working session gave {code}, not 201")
     expect(checked("Session", body).get("state") == "idle", "the chat of a deleted working session still runs a command")
+
+
+async def workspaces(agent: Agent, user_id: str) -> list[str]:
+    """The workspaces of a user, from GET /workspaces."""
+    code, body = await agent.call("GET", f"/workspaces?user_id={user_id}")
+    expect(code == 200, f"GET /workspaces gave {code}")
+    names = checked("WorkspaceList", body)["workspaces"]
+    return [str(name) for name in names] if isinstance(names, list) else []
+
+
+async def workspace_list(agent: Agent) -> None:
+    user_id = uuid.uuid4().hex
+    expect(await workspaces(agent, user_id) == [], "a user with no data has workspaces")
+    session = await agent.new_session(user_id=user_id)
+    expect(await workspaces(agent, user_id) == [agent.workspace], "GET /workspaces does not give the workspace of a chat")
+    code, _ = await agent.call("DELETE", f"/sessions/{session['id']}")
+    expect(code == 204, f"DELETE of a session gave {code}, not 204")
+    code, _ = await agent.call("DELETE", f"/chats/{session_chat(session)['id']}")
+    expect(code == 204, f"DELETE of a chat gave {code}, not 204")
+    expect(await workspaces(agent, user_id) == [agent.workspace], "GET /workspaces does not give a workspace with no chat")
+    for query in ("", "?user_id=", "?user_id=Upper"):
+        code, body = await agent.call("GET", f"/workspaces{query}")
+        expect_error(code, body, 400, "bad_request", f"GET /workspaces{query}")
+    code, _ = await agent.call("DELETE", f"/users/{user_id}")
+    expect(code == 204, f"DELETE of a user gave {code}, not 204")
+
+
+async def delete_user(agent: Agent) -> None:
+    user_id = uuid.uuid4().hex
+    kept = await agent.new_session()
+    working = await agent.new_session(user_id=user_id)
+    free = await agent.new_session(user_id=user_id)
+    code, _ = await agent.call("DELETE", f"/sessions/{free['id']}")
+    expect(code == 204, f"DELETE of a session gave {code}, not 204")
+    code, _ = await agent.call("POST", f"/sessions/{working['id']}/commands",
+                               {"id": str(uuid.uuid4()), "text": "contract", "mode": "text"})
+    expect(code == 202, f"a command gave {code}, not 202")
+    code, _ = await agent.call("DELETE", f"/users/{user_id}")
+    expect(code == 204, f"DELETE of a user gave {code}, not 204")
+    code, body = await agent.call("GET", f"/sessions/{working['id']}")
+    expect_error(code, body, 404, "not_found", "a session of a deleted user")
+    expect(await agent.chats(user_id) == [], "a deleted user has chats")
+    expect(await workspaces(agent, user_id) == [], "a deleted user has workspaces")
+    code, _ = await agent.call("DELETE", f"/users/{user_id}")
+    expect(code == 204, f"DELETE of a user with no data gave {code}, not 204")
+    code, _ = await agent.call("GET", f"/sessions/{kept['id']}")
+    expect(code == 200, "the delete of a user deleted a session of another user")
+    expect(agent.workspace in await workspaces(agent, agent.user_id),
+           "the delete of a user deleted a workspace of another user")
+    for wrong in ("Upper", "a%20b"):
+        code, body = await agent.call("DELETE", f"/users/{wrong}")
+        expect_error(code, body, 400, "bad_request", f"DELETE of the user {wrong!r}")
 
 
 CASES: dict[str, Case] = {
@@ -556,15 +608,17 @@ CASES: dict[str, Case] = {
     "duplicate_after_a_chat_change": duplicate_after_a_chat_change,
     "chat_keeps_its_workspace": chat_keeps_its_workspace,
     "delete_of_a_working_session": delete_of_a_working_session,
+    "workspace_list": workspace_list,
+    "delete_user": delete_user,
 }
 
 
-async def run_contract(base_url: str, workspace: str = "contract", user: str = "contract",
-                       other_user: str = "contract-other") -> dict[str, str]:
+async def run_contract(base_url: str, workspace: str = "contract", user_id: str = "contract",
+                       other_user_id: str = "contract-other") -> dict[str, str]:
     """Run each case against the agent at ``base_url``. Give the failed cases: name -> reason."""
     failed: dict[str, str] = {}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-        agent = Agent(http=http, base_url=base_url, workspace=workspace, user=user, other_user=other_user)
+        agent = Agent(http=http, base_url=base_url, workspace=workspace, user_id=user_id, other_user_id=other_user_id)
         for name, case in CASES.items():
             try:
                 await case(agent)

@@ -60,6 +60,8 @@ MODEL_POLL_S = 0.5
 # checks of the state.
 INTERRUPT_WAIT_S = 10.0
 INTERRUPT_POLL_S = 0.1
+# USER_DELETE_TIMEOUT: the wait for the removal of the folder of a user.
+USER_DELETE_WAIT_S = 300.0
 SESSION = "session"         # chat metadata: the data of the broker session that has the chat as its current chat
 SESSION_PREFIX = "bs_"      # the start of a session ID that the provider makes
 OWN_LANGUAGE = "en"         # the language of each status text that the provider writes itself
@@ -136,6 +138,11 @@ def shell_ended(shell: JsonValue) -> bool:
 def mkdir_command(path: str) -> str:
     """The shell command that makes the folder ``path`` and its parents. ``shlex.quote`` keeps the path one word."""
     return f"mkdir -p -- {shlex.quote(path)}"
+
+
+def remove_command(path: str) -> str:
+    """The shell command that removes the folder ``path`` and its content."""
+    return f"rm -rf -- {shlex.quote(path)}"
 
 
 def _data(answer: JsonValue, where: str) -> JsonObject:
@@ -267,7 +274,7 @@ class SessionData:
     """The data of a broker session in the metadata of its current chat (key ``session``)."""
     id: str
     client: str
-    user: str
+    user_id: str
     tools: JsonObject
     instructions: str | None = None     # the instructions of the client, or None
     instructions_sent: bool = False     # the model of the current chat got the instructions
@@ -275,7 +282,7 @@ class SessionData:
     selected_at: float = 0.0            # the time (ms) when the chat became the current chat
 
     def to_json(self) -> JsonObject:
-        body: JsonObject = {"id": self.id, "client": self.client, "user": self.user, "tools": self.tools,
+        body: JsonObject = {"id": self.id, "client": self.client, "user_id": self.user_id, "tools": self.tools,
                             "instructions_sent": self.instructions_sent, "selected_at": self.selected_at}
         if self.instructions is not None:
             body["instructions"] = self.instructions
@@ -289,13 +296,13 @@ def session_data(meta: JsonObject) -> SessionData | None:
     raw = meta.get(SESSION)
     if not isinstance(raw, dict):
         return None
-    sid, client, user, tools = raw.get("id"), raw.get("client"), raw.get("user"), raw.get("tools")
+    sid, client, user_id, tools = raw.get("id"), raw.get("client"), raw.get("user_id"), raw.get("tools")
     if not isinstance(sid, str) or not sid or not isinstance(client, str) or not client:
         return None
-    if not isinstance(user, str) or not messages.is_user_id(value=user) or not isinstance(tools, dict):
+    if not isinstance(user_id, str) or not messages.is_user_id(value=user_id) or not isinstance(tools, dict):
         return None
     instructions, last, selected = raw.get("instructions"), raw.get("last_command"), raw.get("selected_at")
-    return SessionData(id=sid, client=client, user=user, tools=tools,
+    return SessionData(id=sid, client=client, user_id=user_id, tools=tools,
                        instructions=instructions if isinstance(instructions, str) else None,
                        instructions_sent=raw.get("instructions_sent") is True,
                        last_command=last if isinstance(last, str) else None,
@@ -311,7 +318,7 @@ class OpencodeProvider(AgentProvider):
                  reply_replay: float = 600.0, folder_wait: float = FOLDER_WAIT_S,
                  folder_poll: float = FOLDER_POLL_S, model_wait: float = MODEL_WAIT_S,
                  model_list_wait: float = MODEL_LIST_WAIT_S, model_poll: float = MODEL_POLL_S,
-                 interrupt_wait: float = INTERRUPT_WAIT_S, interrupt_poll: float = INTERRUPT_POLL_S):
+                 user_delete_wait: float = USER_DELETE_WAIT_S, interrupt_wait: float = INTERRUPT_WAIT_S, interrupt_poll: float = INTERRUPT_POLL_S):
         self._agent = agent
         self._url = URL(url.rstrip("/"))
         self._auth = BasicLogin(username="opencode", password=password).header()
@@ -322,6 +329,7 @@ class OpencodeProvider(AgentProvider):
         self._model_wait = model_wait
         self._model_list_wait = model_list_wait
         self._model_poll = model_poll
+        self._user_delete_wait = user_delete_wait
         self._interrupt_wait = interrupt_wait
         self._interrupt_poll = interrupt_poll
         self._reply_replay = reply_replay
@@ -404,19 +412,20 @@ class OpencodeProvider(AgentProvider):
         text = raw[:300].decode("utf-8", "replace")
         raise AgentUnavailableError(f"{self._agent}: GET /api/fs/list: OpenCode answered {status}: {text}")
 
-    async def _make_folder(self, path: str) -> bool:
-        """Run ``mkdir -p`` in the container of OpenCode with ``POST /api/shell``. Wait for the folder or the end.
+    async def _change_folder(self, path: str, command: str, exists: bool, wait: float) -> str | None:
+        """Run a shell command in the container of OpenCode with ``POST /api/shell``. Wait for its effect or its end.
 
-        Give True if the folder exists after the wait of FOLDER_WAIT.
+        The effect: the folder ``path`` exists, or it does not exist. Give None for the effect, else the output of
+        the command.
         """
-        started = await self._call("POST", "/api/shell", {"command": mkdir_command(path)})
+        started = await self._call("POST", "/api/shell", {"command": command})
         shell = started.get("data") if isinstance(started, dict) else None
         shell_id = shell.get("id") if isinstance(shell, dict) else None
         ended = False
-        end = time.monotonic() + self._folder_wait
+        end = time.monotonic() + wait
         while True:
-            if await self._folder_exists(path):
-                return True
+            if await self._folder_exists(path) is exists:
+                return None
             if ended or time.monotonic() >= end:
                 break
             if isinstance(shell_id, str) and shell_id:
@@ -431,8 +440,7 @@ class OpencodeProvider(AgentProvider):
         if isinstance(shell_id, str) and shell_id:
             status, raw = await self._request("GET", f"/api/shell/{quote(shell_id, safe='')}/output")
             output = raw[:300].decode("utf-8", "replace") if status == 200 else f"(status {status})"
-        log.warning("%s: mkdir did not make the folder %s: %s", self._agent, path, output or "no output")
-        return False
+        return output or "no output"
 
     async def _ensure_folder(self, path: str, create: bool) -> bool:
         """True if the folder exists. With ``create``, make it and its parents first if it is missing."""
@@ -440,7 +448,10 @@ class OpencodeProvider(AgentProvider):
             return True
         if not create:
             return False
-        return await self._make_folder(path)
+        output = await self._change_folder(path=path, command=mkdir_command(path), exists=True, wait=self._folder_wait)
+        if output is not None:
+            log.warning("%s: mkdir did not make the folder %s: %s", self._agent, path, output)
+        return output is None
 
     # --- status and configuration ------------------------------------------------------
 
@@ -510,14 +521,36 @@ class OpencodeProvider(AgentProvider):
 
     # --- chats and their folders -------------------------------------------------------------
 
-    def _folder(self, user: str, workspace: str) -> tuple[str, str]:
+    def _folder(self, user_id: str, workspace: str) -> tuple[str, str]:
         """The relative form and the folder of a workspace of a user. Only one folder below the user root."""
         name = workspace[2:] if workspace.startswith("./") else workspace.removeprefix("/")
-        if not valid_name(name) or not messages.is_user_id(value=user):
+        if not valid_name(name) or not messages.is_user_id(value=user_id):
             raise AgentError(400, messages.error_body(
                 "bad_request", "the workspace must be one folder below the user root"))
         prefix = "" if self._root == "/" else self._root
-        return name, f"{prefix}/{user}/{name}"
+        return name, f"{prefix}/{user_id}/{name}"
+
+    def _user_root(self, user_id: str) -> str:
+        """The folder of the workspaces of a user."""
+        if self._root == "/" or not messages.is_user_id(value=user_id):
+            raise AgentUnavailableError(f"{self._agent}: no folder of the user {user_id} below {self._root}")
+        return f"{self._root}/{user_id}"
+
+    async def list_workspaces(self, user_id: str) -> list[str]:
+        status, raw = await self._request("GET", "/api/fs/list", params={"path": self._user_root(user_id=user_id)})
+        if status == 404:
+            return []
+        try:
+            answer: JsonValue = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            answer = None
+        entries = answer.get("data") if isinstance(answer, dict) else None
+        if status != 200 or not isinstance(entries, list):
+            raise AgentUnavailableError(f"{self._agent}: GET /api/fs/list: OpenCode answered {status} with no list")
+        # The path of an entry is relative to the folder of the server: its last part is the name.
+        names = {str(entry.get("path")).rstrip("/").rpartition("/")[2] for entry in entries
+                 if isinstance(entry, dict) and entry.get("type") == "directory"}
+        return sorted(name for name in names if valid_name(name))
 
     def _place(self, info: JsonObject) -> tuple[str, str] | None:
         """The user and the workspace of a chat, from its folder ``<root>/<user>/<workspace>``. None for another folder."""
@@ -557,7 +590,7 @@ class OpencodeProvider(AgentProvider):
         when = times if isinstance(times, dict) else {}
         title = info.get("title")
         body: JsonObject = {
-            "id": str(info.get("id")), "agent": self._agent, "user": place[0], "workspace": place[1],
+            "id": str(info.get("id")), "agent": self._agent, "user_id": place[0], "workspace": place[1],
             "workspace_path": str(path), "model": _model_id(info.get("model")) or "unknown", "effort": EFFORT,
             "title": title if isinstance(title, str) and title else None,
             "created_at": _iso(when.get("created")), "last_modified": _iso(when.get("updated") or when.get("created")),
@@ -570,7 +603,7 @@ class OpencodeProvider(AgentProvider):
         if chat is None:
             raise AgentUnavailableError(f"{self._agent}: the chat of the session {data.id} is not in a folder of a user")
         return messages.validate("Session", {
-            "id": data.id, "agent": self._agent, "client": data.client, "user": data.user, "state": _state(info),
+            "id": data.id, "agent": self._agent, "client": data.client, "user_id": data.user_id, "state": _state(info),
             "tools": data.tools, "chat": chat})
 
     async def _list_all(self) -> list[JsonObject]:
@@ -692,7 +725,7 @@ class OpencodeProvider(AgentProvider):
                 await self._all_chats()
         raise _not_found("session")
 
-    async def _own_chat(self, chat_id: str, user: str) -> JsonObject:
+    async def _own_chat(self, chat_id: str, user_id: str) -> JsonObject:
         """An existing chat of the user. A chat that does not exist and a chat of another user give the same 404."""
         try:
             info = await self._info(chat_id)
@@ -701,7 +734,7 @@ class OpencodeProvider(AgentProvider):
                 raise _not_found("chat") from None
             raise
         place = self._place(info=info)
-        if place is None or place[0] != user or info.get("parentID"):
+        if place is None or place[0] != user_id or info.get("parentID"):
             raise _not_found("chat")
         return info
 
@@ -730,14 +763,14 @@ class OpencodeProvider(AgentProvider):
     async def _set_meta(self, chat_id: str, meta: JsonObject) -> None:
         await self._call("PATCH", f"/api/session/{quote(chat_id, safe='')}", {"metadata": meta})
 
-    async def _new_chat_folder(self, user: str, request: JsonObject) -> tuple[str, str]:
+    async def _new_chat_folder(self, user_id: str, request: JsonObject) -> tuple[str, str]:
         """Check the settings and the folder of a new chat. With ``force``, make the folder. Give the name and the path."""
         effort = request.get("effort")
-        name, path = self._folder(user=user, workspace=str(request["workspace"]))
+        name, path = self._folder(user_id=user_id, workspace=str(request["workspace"]))
         await self._check(str(request["model"]), str(effort) if effort is not None else None)
         # OpenCode accepts a chat in a folder that does not exist, but its prompts then fail.
         if not await self._ensure_folder(path, request.get("force") is True):
-            raise AgentError(404, messages.error_body("workspace_not_found", f"no folder {name} of the user {user}"))
+            raise AgentError(404, messages.error_body("workspace_not_found", f"no folder {name} of the user {user_id}"))
         return name, path
 
     async def _create_chat(self, path: str, model: str, data: SessionData) -> str:
@@ -768,14 +801,14 @@ class OpencodeProvider(AgentProvider):
     # --- sessions ------------------------------------------------------------------------
 
     async def create_session(self, request: JsonObject) -> JsonObject:
-        user = str(request["user"])
+        user_id = str(request["user_id"])
         raw_tools = request.get("tools")
         tools = raw_tools if isinstance(raw_tools, dict) else {"allow": None, "deny": []}
         instructions = request.get("instructions")
-        data = SessionData(id=SESSION_PREFIX + uuid.uuid4().hex, client=str(request["client"]), user=user, tools=tools,
+        data = SessionData(id=SESSION_PREFIX + uuid.uuid4().hex, client=str(request["client"]), user_id=user_id, tools=tools,
                            instructions=instructions if isinstance(instructions, str) else None,
                            selected_at=_now_ms())
-        place = None if "chat" in request else await self._new_chat_folder(user=user, request=request)
+        place = None if "chat" in request else await self._new_chat_folder(user_id=user_id, request=request)
         return await self._complete(self._create(request=request, data=data, place=place))
 
     async def _create(self, request: JsonObject, data: SessionData, place: tuple[str, str] | None) -> JsonObject:
@@ -783,7 +816,7 @@ class OpencodeProvider(AgentProvider):
             await self._begin_change()
             try:
                 if place is None:
-                    info = await self._own_chat(chat_id=str(request["chat"]), user=data.user)
+                    info = await self._own_chat(chat_id=str(request["chat"]), user_id=data.user_id)
                     await self._take_chat(info=info, data=data)
                     chat_id = str(info.get("id"))
                 else:
@@ -792,7 +825,7 @@ class OpencodeProvider(AgentProvider):
                 self._changed()
             finally:
                 self._changed()
-            log.info("Session %s of %s created with the chat %s", data.id, data.user, chat_id)
+            log.info("Session %s of %s created with the chat %s", data.id, data.user_id, chat_id)
             return self._session_body(info=await self._info(chat_id), data=data)
 
     async def list_sessions(self) -> list[JsonObject]:
@@ -809,7 +842,7 @@ class OpencodeProvider(AgentProvider):
                 log.warning("%s: the session %s is not listed: %s", self._agent, session_id, exc)
         return sessions
 
-    async def list_chats(self, user: str) -> list[JsonObject]:
+    async def list_chats(self, user_id: str) -> list[JsonObject]:
         items, current = await self._all_chats()
         chats: list[JsonObject] = []
         for item in items:
@@ -818,7 +851,7 @@ class OpencodeProvider(AgentProvider):
             except MessageError as exc:
                 log.warning("%s: the chat %s is not listed: %s", self._agent, item.get("id"), exc.summary)
                 continue
-            if body is not None and body.get("user") == user:
+            if body is not None and body.get("user_id") == user_id:
                 chats.append(body)
         return chats
 
@@ -862,7 +895,7 @@ class OpencodeProvider(AgentProvider):
         info, data = await self._find(session_id=session_id)
         if _state(info) == "working":
             raise _busy()
-        place = None if "chat" in request else await self._new_chat_folder(user=data.user, request=request)
+        place = None if "chat" in request else await self._new_chat_folder(user_id=data.user_id, request=request)
         return await self._complete(self._select(session_id=session_id, request=request, place=place))
 
     async def _stop_turn(self, session_id: str, chat_id: str) -> JsonObject:
@@ -904,7 +937,7 @@ class OpencodeProvider(AgentProvider):
                 # The model of the new current chat did not get the instructions of the session.
                 moved = replace(data, instructions_sent=False, selected_at=_now_ms())
                 if place is None:
-                    target = await self._own_chat(chat_id=str(request["chat"]), user=data.user)
+                    target = await self._own_chat(chat_id=str(request["chat"]), user_id=data.user_id)
                     await self._take_chat(info=target, data=moved)
                     chat_id = str(target.get("id"))
                 else:
@@ -956,6 +989,30 @@ class OpencodeProvider(AgentProvider):
                 self._losers.discard(chat_id)
             finally:
                 self._changed()
+
+    async def delete_user(self, user_id: str) -> None:
+        """Delete the sessions, then the chats, then the folder of the user."""
+        root = self._user_root(user_id=user_id)
+        items, current = await self._all_chats()
+        chats = [str(item.get("id")) for item in items if (self._place(info=item) or ("", ""))[0] == user_id]
+        for session_id in [session for session, chat in current.items() if chat in chats]:
+            await self._unless_missing(self.delete_session(session_id))
+        for chat_id in chats:
+            await self._unless_missing(self.delete_chat(chat_id=chat_id))
+        if await self._folder_exists(root):
+            output = await self._change_folder(path=root, command=remove_command(root), exists=False,
+                                               wait=self._user_delete_wait)
+            if output is not None:
+                raise AgentUnavailableError(f"{self._agent}: the folder of the user {user_id} is not removed: {output}")
+        log.info("The sessions, the chats and the folder of the user %s are deleted", user_id)
+
+    async def _unless_missing(self, work: Coroutine[object, object, None]) -> None:
+        """Run a deletion. A session or a chat that does not exist is no error."""
+        try:
+            await work
+        except AgentError as exc:
+            if exc.status != 404:
+                raise
 
     async def set_session_settings(self, session_id: str, request: JsonObject) -> JsonObject:
         model = request.get("model")

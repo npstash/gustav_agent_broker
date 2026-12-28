@@ -6,17 +6,17 @@
 
 | Item | Value |
 | --- | --- |
-| Commit | de66aa633203 |
-| Version of gustav-agent-broker-service | 0.1.5 |
-| Version of gustav-agent-broker-client | 0.1.2 |
+| Commit | ce4d44bd539a |
+| Version of gustav-agent-broker-service | 0.2.0 |
+| Version of gustav-agent-broker-client | 0.2.0 |
 | Date of the test run | 2026-12-28 |
 
 ## 2. Results
 
 | Test framework | Tests passed |
 | --- | --- |
-| pytest, `components/broker_service` | 181 |
-| pytest, `components/client` | 164 |
+| pytest, `components/broker_service` | 204 |
+| pytest, `components/client` | 173 |
 
 ### 2.1 Failed tests
 
@@ -35,14 +35,16 @@ None.
 | Scope | Line coverage |
 | --- | --- |
 | Project | 93 % |
-| `components/broker_service/` | 89 % |
+| `components/broker_service/` | 90 % |
 | `components/client/` | 97 % |
 | `components/broker_service/src/gustav_agent_broker_service/__init__.py` | 100 % |
 | `components/broker_service/src/gustav_agent_broker_service/__main__.py` | 0 % |
 | `components/broker_service/src/gustav_agent_broker_service/agent_api.py` | 93 % |
 | `components/broker_service/src/gustav_agent_broker_service/api.py` | 98 % |
-| `components/broker_service/src/gustav_agent_broker_service/app.py` | 79 % |
+| `components/broker_service/src/gustav_agent_broker_service/app.py` | 80 % |
 | `components/broker_service/src/gustav_agent_broker_service/config.py` | 65 % |
+| `components/broker_service/src/gustav_agent_broker_service/database.py` | 100 % |
+| `components/broker_service/src/gustav_agent_broker_service/deletions.py` | 95 % |
 | `components/broker_service/src/gustav_agent_broker_service/docker.py` | 95 % |
 | `components/broker_service/src/gustav_agent_broker_service/errors.py` | 100 % |
 | `components/broker_service/src/gustav_agent_broker_service/hostops.py` | 94 % |
@@ -58,7 +60,7 @@ None.
 | `components/client/src/gustav_agent_broker_client/__init__.py` | 100 % |
 | `components/client/src/gustav_agent_broker_client/api.py` | 98 % |
 | `components/client/src/gustav_agent_broker_client/client.py` | 98 % |
-| `components/client/src/gustav_agent_broker_client/contract.py` | 96 % |
+| `components/client/src/gustav_agent_broker_client/contract.py` | 97 % |
 | `components/client/src/gustav_agent_broker_client/errors.py` | 100 % |
 | `components/client/src/gustav_agent_broker_client/jsontypes.py` | 67 % |
 | `components/client/src/gustav_agent_broker_client/messages.py` | 99 % |
@@ -66,5 +68,5 @@ None.
 | `components/client/src/gustav_agent_broker_client/sse.py` | 100 % |
 | `components/client/src/gustav_agent_broker_client/stream.py` | 98 % |
 | `components/client/src/gustav_agent_broker_client/testing/__init__.py` | 100 % |
-| `components/client/src/gustav_agent_broker_client/testing/contract.py` | 97 % |
+| `components/client/src/gustav_agent_broker_client/testing/contract.py` | 96 % |
 | `components/client/src/gustav_agent_broker_client/testing/fake.py` | 97 % |

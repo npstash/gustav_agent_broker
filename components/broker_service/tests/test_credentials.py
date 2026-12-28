@@ -28,6 +28,7 @@ credentials:
     opencode_password: {{system: "Example OpenCode 01"}}
     claude_username: {{system: "Example Claude 01"}}
     claude_password: {{system: "Example Claude 01"}}
+    database_password: {{system: "Example Database 01"}}
 docker:
   hostops: /run/example/hostops.sock
 """

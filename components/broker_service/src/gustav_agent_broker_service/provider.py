@@ -101,8 +101,19 @@ class AgentProvider(ABC):
         """Each ``Session`` of the agent, with no filter."""
 
     @abstractmethod
-    async def list_chats(self, user: str) -> list[JsonObject]:
-        """Each ``Chat`` of a user. ``user`` is a checked user ID."""
+    async def list_chats(self, user_id: str) -> list[JsonObject]:
+        """Each ``Chat`` of a user. ``user_id`` is a checked user ID."""
+
+    @abstractmethod
+    async def list_workspaces(self, user_id: str) -> list[str]:
+        """The workspace folders of a user, also with no chat, sorted by name. ``user_id`` is a checked user ID."""
+
+    @abstractmethod
+    async def delete_user(self, user_id: str) -> None:
+        """Delete the sessions, the chats and the workspace folders of a user. A running command stops.
+
+        A user with no data is no error. ``user_id`` is a checked user ID.
+        """
 
     @abstractmethod
     async def select_chat(self, session_id: str, request: JsonObject) -> JsonObject:

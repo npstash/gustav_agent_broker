@@ -1,7 +1,7 @@
 """Start and stop the broker service.
 
 ``main`` reads the configuration, makes the credential store of maya-creds, preloads each configured secret and
-runs the broker until SIGTERM or SIGINT. The broker keeps no state on disk.
+runs the broker until SIGTERM or SIGINT. The database of the broker holds only the open deletions.
 """
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from maya_creds import CredentialStore, CredentialStoreError, CredentialStoreFac
 from . import config as cfg
 from . import hostops, logs, router, settings
 from .api import Api
+from .database import Database, DatabaseLogin, SchemaTooNewError
+from .deletions import SCHEMA_UPDATES, Deleter, DeletionStore
 from .language import TextLanguages, detector
 from .provider import BasicLogin
 from .proxy import EventProxy
@@ -41,7 +43,7 @@ def read_secret(store: CredentialStore, creds: Credentials, name: SecretName) ->
 class Broker:
     """The broker service: the API, the router, the event proxy and the container control through hostops.
 
-    ``store`` gives the API login, the OpenCode password and the login at the Claude server of ``conf.credentials``.
+    ``store`` gives the secrets of ``conf.credentials``: the API login, the logins at the agents and at the database.
     ``docker`` replaces the container control on HOSTOPS_SOCKET, e.g. with a fake client.
     """
 
@@ -61,13 +63,23 @@ class Broker:
         self.proxy = EventProxy(self.router, self.docker, heartbeat=conf.heartbeat_interval,
                                 queue_limit=conf.queue_limit, reconnect_interval=conf.reconnect_interval,
                                 languages=languages)
-        self.api = Api(self.router, self.docker, self.proxy, read_secret(store, creds, SecretName.API_USERNAME),
+        self.database = Database(login=DatabaseLogin(
+            host=conf.database.host, port=conf.database.port, name=conf.database.name, role=conf.database.role,
+            password=read_secret(store, creds, SecretName.DATABASE_PASSWORD)), updates=SCHEMA_UPDATES)
+        self.deleter = Deleter(store=DeletionStore(database=self.database), router=self.router,
+                               answer_wait=conf.deletion_answer_wait, retry_min=conf.deletion_retry_min,
+                               retry_max=conf.deletion_retry_max, session_deleted=self.proxy.forget_session)
+        self.api = Api(self.router, self.docker, self.proxy, self.deleter, read_secret(store, creds, SecretName.API_USERNAME),
                        read_secret(store, creds, SecretName.API_PASSWORD))
         self._runner: web.AppRunner | None = None
         self.port: int | None = None
 
     async def start(self, host: str | None = None, port: int | None = None) -> int:
-        """Open the providers, the upstream streams and the HTTP port on each address. Give the port."""
+        """Wait for the database. Then open the providers, the upstream streams and the HTTP port on each address.
+
+        Give the port.
+        """
+        await self.database.open()
         for entry in self.router.entries:
             await entry.provider.open()
         app = self.api.app()
@@ -84,6 +96,7 @@ class Broker:
             listen_port = int(runner.addresses[0][1])
         self.port = listen_port
         self.proxy.start()
+        await self.deleter.start()
         log.info("Listening on %s, port %s, with the agents: %s", ", ".join(hosts), self.port,
                  ", ".join(e.name for e in self.router.entries) or "none")
         return self.port
@@ -96,9 +109,25 @@ class Broker:
         runner, self._runner = self._runner, None
         if runner is not None:
             await runner.cleanup()
+        await self.deleter.close()
         for entry in self.router.entries:
             await entry.provider.close()
         await self.docker.close()
+        await self.database.close()
+
+    async def _run_until(self, stop: asyncio.Event) -> None:
+        """Start, then wait for ``stop``. ``stop`` also ends a start that waits for the database."""
+        start = asyncio.create_task(self.start())
+        stopped = asyncio.create_task(stop.wait())
+        try:
+            await asyncio.wait({start, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if start.done():
+                start.result()
+                await stopped
+        finally:
+            start.cancel()
+            stopped.cancel()
+            await asyncio.wait({start, stopped})
 
     async def run(self) -> int:
         """Run until SIGTERM or SIGINT. Give the exit code."""
@@ -108,8 +137,7 @@ class Broker:
         for number in signals:
             loop.add_signal_handler(number, stop.set)
         try:
-            await self.start()
-            await stop.wait()
+            await self._run_until(stop=stop)
         finally:
             for number in signals:
                 loop.remove_signal_handler(number)
@@ -132,6 +160,9 @@ def main() -> int:
         return 1
     try:
         code = asyncio.run(broker.run())
+    except SchemaTooNewError as exc:
+        log.error("Start failed: %s", exc)
+        code = 1
     except Exception:  # noqa: BLE001 - write the cause to the log
         log.exception("The broker stopped with an error")
         code = 1

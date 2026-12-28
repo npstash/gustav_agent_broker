@@ -14,8 +14,8 @@ from typing import Self
 from .errors import BrokerError
 from .jsontypes import JsonValue
 from .models import (AgentInfo, AgentResult, BrokerEvent, Chat, ChatChoice, CommandAccepted, CommandMode,
-                     ConfigSetResult, ConfigValue, EffortList, InvalidEvent, ModelList, Session, SessionEvent,
-                     SessionResult, ToolPolicy)
+                     ConfigSetResult, ConfigValue, Deletion, EffortList, InvalidEvent, ModelList, Session,
+                     SessionEvent, SessionResult, ToolPolicy)
 from .stream import ConnectionListener, ConnectionState
 
 
@@ -154,12 +154,16 @@ class BrokerClient(ABC):
         """
 
     @abstractmethod
-    async def list_sessions(self, agent: str, user: str | None = None) -> list[Session]:
-        """The sessions of the agent that have the client ID of this client. With ``user``: only of this user."""
+    async def list_sessions(self, agent: str, user_id: str | None = None) -> list[Session]:
+        """The sessions of the agent that have the client ID of this client. With ``user_id``: only of this user."""
 
     @abstractmethod
-    async def list_chats(self, agent: str, user: str) -> list[Chat]:
+    async def list_chats(self, agent: str, user_id: str) -> list[Chat]:
         """The chats of one user at the agent."""
+
+    @abstractmethod
+    async def list_workspaces(self, agent: str, user_id: str) -> list[str]:
+        """The workspace folders of one user at the agent, also folders with no chat, sorted by name."""
 
     @abstractmethod
     async def list_models(self, agent: str) -> ModelList:
@@ -170,7 +174,7 @@ class BrokerClient(ABC):
         """The efforts of the agent, and its DEFAULT_EFFORT."""
 
     @abstractmethod
-    async def create_session(self, agent: str, user: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
+    async def create_session(self, agent: str, user_id: str, chat: ChatChoice, *, tools: ToolPolicy | None = None,
                              instructions: str | None = None,
                              on_connection: ConnectionListener | None = None) -> SessionClient:
         """Create a session of a user with its first chat, and return its session client.
@@ -204,12 +208,34 @@ class BrokerClient(ABC):
         """Make an existing chat of the user or a new chat the current chat of a session. See SessionClient."""
 
     @abstractmethod
-    async def delete_session(self, agent: str, session_id: str) -> None:
-        """Delete the session at the agent. The agent closes the session stream. The chat stays."""
+    async def delete_session(self, agent: str, session_id: str) -> Deletion | None:
+        """Delete the session at the agent. The agent closes the session stream. The chat stays.
+
+        None: the agent deleted it. A ``Deletion``: the broker stored the deletion and repeats it until the agent
+        confirms it. Raise DatabaseUnavailableError if the broker cannot store it.
+        """
 
     @abstractmethod
-    async def delete_chat(self, agent: str, chat_id: str) -> None:
-        """Delete a chat at the agent. Raise ChatInUseError if a session has it as its current chat."""
+    async def delete_chat(self, agent: str, chat_id: str) -> Deletion | None:
+        """Delete a chat at the agent. Raise ChatInUseError if a session has it as its current chat.
+
+        The result is the same as for ``delete_session``.
+        """
+
+    @abstractmethod
+    async def delete_user(self, agent: str, user_id: str) -> Deletion | None:
+        """Delete the sessions, the chats and the workspace folders of a user at the agent. A running command stops.
+
+        The result is the same as for ``delete_session``. A user with no data is no error.
+        """
+
+    @abstractmethod
+    async def list_deletions(self) -> list[Deletion]:
+        """The open deletions of all agents, the oldest first."""
+
+    @abstractmethod
+    async def drop_deletion(self, deletion_id: int) -> None:
+        """Stop the repeat of an open deletion. The data stays at the agent. Raise NotFoundError if it is not open."""
 
     @abstractmethod
     async def close(self) -> None:

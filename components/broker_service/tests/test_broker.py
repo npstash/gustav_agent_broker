@@ -140,7 +140,7 @@ def test_disabled_agent_is_not_served(in_tmp: Path, store: CredentialStore) -> N
             assert [a.name for a in await bc.list_agents()] == ["claude"]
         for method, path in (("GET", "/agents/opencode/config"), ("POST", "/agents/opencode/start"),
                              ("GET", "/agents/opencode/sessions?client=c"), ("POST", "/agents/opencode/sessions"),
-                             ("GET", "/agents/opencode/chats?user=u"), ("DELETE", "/agents/opencode/chats/c"),
+                             ("GET", "/agents/opencode/chats?user_id=u"), ("DELETE", "/agents/opencode/chats/c"),
                              ("POST", "/agents/opencode/sessions/s/chat")):
             status, _ = await rig.raw(method, path)
             assert status == 404, (method, path)
@@ -236,7 +236,7 @@ def test_session_operations(in_tmp: Path, store: CredentialStore) -> None:
         async with rig.client() as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="/x", model="opus"))
             assert sc.created is not None
-            assert (sc.created.agent, sc.created.client, sc.created.user, sc.created.chat.workspace) == (
+            assert (sc.created.agent, sc.created.client, sc.created.user_id, sc.created.chat.workspace) == (
                 "claude", "client-1", "user-1", "x")
             session = await bc.get_session("claude", sc.session_id)
             # The broker writes the name of the configuration, not the name that the agent sends.
@@ -263,12 +263,12 @@ def test_session_list_needs_the_client(in_tmp: Path, store: CredentialStore) -> 
         status, text = await rig.raw("GET", "/agents/claude/sessions?client=")
         assert status == 400
         rig.agent.add_session(client="c2")
-        rig.agent.add_session(client="c2", user="user-2")
+        rig.agent.add_session(client="c2", user_id="user-2")
         status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2")
         assert status == 200 and [s["client"] for s in json.loads(text)["sessions"]] == ["c2", "c2"]
-        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user=user-2")
-        assert status == 200 and [s["user"] for s in json.loads(text)["sessions"]] == ["user-2"]
-        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user=User%202")
+        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user_id=user-2")
+        assert status == 200 and [s["user_id"] for s in json.loads(text)["sessions"]] == ["user-2"]
+        status, text = await rig.raw("GET", "/agents/claude/sessions?client=c2&user_id=User%202")
         assert status == 400 and json.loads(text)["error"] == "bad_request"
     run(test, in_tmp, store)
 
@@ -276,11 +276,11 @@ def test_session_list_needs_the_client(in_tmp: Path, store: CredentialStore) -> 
 def test_chats_pass_through_and_the_chat_event_has_the_name_of_the_agent(in_tmp: Path, store: CredentialStore) -> None:
     async def test(rig: Rig) -> None:
         free = rig.agent.add_chat(workspace="notes")
-        rig.agent.add_chat(user="user-2")
+        rig.agent.add_chat(user_id="user-2")
         async with rig.client() as bc:
             chats = await bc.list_chats("claude", "user-1")
             assert [(c.id, c.agent, c.session) for c in chats] == [(free, "claude", None)]
-            assert ("GET", "/chats?user=user-1") in rig.agent.requests
+            assert ("GET", "/chats?user_id=user-1") in rig.agent.requests
             sc = await bc.create_session("claude", "user-1", abc_.ExistingChat(chat=free))
             assert sc.created is not None and sc.created.chat.id == free and sc.created.chat.session == sc.session_id
             items = sc.events()
@@ -368,7 +368,7 @@ def test_bad_requests(in_tmp: Path, store: CredentialStore) -> None:
             ("POST", f"/agents/claude/sessions/{session_id}/chat", '{"chat": "c", "workspace": "x"}', 400,
              "bad_request"),
             ("GET", "/agents/claude/chats", None, 400, "bad_request"),
-            ("GET", "/agents/claude/chats?user=a%0Ab", None, 400, "bad_request"),
+            ("GET", "/agents/claude/chats?user_id=a%0Ab", None, 400, "bad_request"),
             ("PUT", "/agents/claude/config/claude.model", '{"other": 1}', 400, "bad_request"),
             ("GET", "/agents/nobody/sessions?client=c", None, 404, "not_found"),
             ("GET", "/nothing", None, 404, "not_found"),
@@ -412,7 +412,7 @@ def test_agent_that_is_down_gives_503(in_tmp: Path, store: CredentialStore) -> N
                          bc.get_session("claude", session_id),
                          bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus")),
                          bc.list_chats("claude", "user-1"), sc.select_chat(abc_.ExistingChat(chat="c")),
-                         bc.delete_chat("claude", "c")):
+                         bc.list_workspaces("claude", "user-1")):
                 with pytest.raises(abc_.AgentUnavailableError):
                     await call
             await until(lambda: isinstance(sc.last_error, abc_.AgentUnavailableError))

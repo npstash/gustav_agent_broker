@@ -130,7 +130,7 @@ def test_models_efforts_tools_and_settings() -> None:
             policy = abc_.ToolPolicy(allow=("WebSearch", "WebFetch"))
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="sonnet", effort="high"),
                                          tools=policy)
-            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "x",
+            assert last_request(broker).body == {"client": "client-1", "user_id": "user-1", "workspace": "x",
                                                  "force": False, "model": "sonnet", "effort": "high",
                                                  "tools": {"allow": ["WebSearch", "WebFetch"], "deny": []}}
             assert sc.created is not None and sc.created.tools == policy and sc.created.chat.effort == "high"
@@ -146,7 +146,7 @@ def test_models_efforts_tools_and_settings() -> None:
             await sc.close()
             spoken = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="x", model="opus"),
                                              instructions="Speak short.")
-            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "x",
+            assert last_request(broker).body == {"client": "client-1", "user_id": "user-1", "workspace": "x",
                                                  "force": False, "model": "opus", "instructions": "Speak short."}
             assert broker.instructions[spoken.session_id] == "Speak short."
             await spoken.close()
@@ -159,22 +159,22 @@ def test_session_operations() -> None:
         other = broker.add_session("claude", client="other-client")
         async with client(broker) as bc:
             sc = await bc.create_session("claude", "user-1", abc_.NewChat(workspace="new", model="opus", force=True))
-            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "workspace": "new",
+            assert last_request(broker).body == {"client": "client-1", "user_id": "user-1", "workspace": "new",
                                                  "force": True, "model": "opus"}
             assert isinstance(sc, abc_.SessionClient)
             assert sc.agent == "claude" and sc.created is not None and sc.created.chat.workspace == "new"
             session = await bc.get_session("claude", sc.session_id)
             assert session.id == sc.session_id and session.client == "client-1" and session.chat.title is None
-            assert session.user == "user-1" and session.chat.session == sc.session_id
+            assert session.user_id == "user-1" and session.chat.session == sc.session_id
             assert session.state is abc_.SessionState.IDLE
             assert session.chat.created_at.isoformat() == "2026-11-16T10:00:00+00:00"
             listed = await bc.list_sessions("claude")
             assert [s.id for s in listed] == [sc.session_id]
             assert last_request(broker).query == {"client": "client-1"}
             assert other not in [s.id for s in listed]
-            assert [s.id for s in await bc.list_sessions("claude", user="user-1")] == [sc.session_id]
-            assert last_request(broker).query == {"client": "client-1", "user": "user-1"}
-            assert await bc.list_sessions("claude", user="user-2") == []
+            assert [s.id for s in await bc.list_sessions("claude", user_id="user-1")] == [sc.session_id]
+            assert last_request(broker).query == {"client": "client-1", "user_id": "user-1"}
+            assert await bc.list_sessions("claude", user_id="user-2") == []
 
             command_id = uuid.uuid4()
             accepted = await sc.send_command(command_id, "hello", abc_.CommandMode.VOICE)
@@ -191,16 +191,48 @@ def test_session_operations() -> None:
     run(test)
 
 
+def test_workspaces_and_deletions() -> None:
+    async def test(broker: FakeBroker) -> None:
+        chat = broker.add_chat("claude", user_id="user-3", workspace="b")
+        session = broker.add_session("claude", user_id="user-3", workspace="a")
+        async with client(broker) as bc:
+            assert await bc.list_workspaces("claude", "user-3") == ["a", "b"]
+            assert last_request(broker).query == {"user_id": "user-3"}
+            broker.hold_deletions = True
+            held = [await bc.delete_user("claude", "user-3"), await bc.delete_chat("claude", chat),
+                    await bc.delete_session("claude", session)]
+            assert [(d.agent, d.kind, d.target) for d in held if d is not None] == [
+                ("claude", abc_.DeletionKind.USER, "user-3"), ("claude", abc_.DeletionKind.CHAT, chat),
+                ("claude", abc_.DeletionKind.SESSION, session)]
+            assert held[0] is not None and held[0].attempts == 1 and held[0].last_error is not None
+            assert await bc.delete_user("claude", "user-3") == held[0]        # the same deletion again
+            assert await bc.list_deletions() == held
+            await bc.drop_deletion(held[0].id)
+            with pytest.raises(abc_.NotFoundError):
+                await bc.drop_deletion(held[0].id)
+            assert await bc.list_deletions() == held[1:]
+            broker.hold_deletions = False
+            assert await bc.delete_user("claude", "user-3") is None
+            assert await bc.list_workspaces("claude", "user-3") == [] and await bc.list_chats("claude", "user-3") == []
+            assert session not in broker.sessions
+            broker.fail_next = (503, "database_unavailable")
+            with pytest.raises(abc_.DatabaseUnavailableError):
+                await bc.delete_user("claude", "user-3")
+            with pytest.raises(abc_.MessageError):
+                await bc.delete_user("claude", "../x")
+    run(test)
+
+
 def test_chat_operations() -> None:
     async def test(broker: FakeBroker) -> None:
         free = broker.add_chat("claude", workspace="old")
-        foreign = broker.add_chat("claude", user="user-2")
+        foreign = broker.add_chat("claude", user_id="user-2")
         async with client(broker) as bc:
             chats = await bc.list_chats("claude", "user-1")
             assert [c.id for c in chats] == [free] and chats[0].session is None and chats[0].workspace == "old"
-            assert last_request(broker).query == {"user": "user-1"}
+            assert last_request(broker).query == {"user_id": "user-1"}
             sc = await bc.create_session("claude", "user-1", abc_.ExistingChat(chat=free))
-            assert last_request(broker).body == {"client": "client-1", "user": "user-1", "chat": free}
+            assert last_request(broker).body == {"client": "client-1", "user_id": "user-1", "chat": free}
             assert sc.created is not None and sc.created.chat.id == free and sc.created.chat.session == sc.session_id
             items = sc.events()
             assert isinstance(await next_item(items), abc_.StateEvent)
@@ -241,13 +273,13 @@ def test_invalid_input_is_not_sent() -> None:
                 await sc.send_command("not-a-uuid", "hello")
             with pytest.raises(abc_.MessageError):
                 await bc.create_session("claude", "user-1", abc_.NewChat(workspace="", model="opus"))
-            for user in ("User", "a b", "x" * 33, "a\n"):
+            for user_id in ("User", "a b", "x" * 33, "a\n"):
                 with pytest.raises(abc_.MessageError):
-                    await bc.create_session("claude", user, abc_.NewChat(workspace="x", model="opus"))
+                    await bc.create_session("claude", user_id, abc_.NewChat(workspace="x", model="opus"))
                 with pytest.raises(abc_.MessageError):
-                    await bc.list_chats("claude", user)
+                    await bc.list_chats("claude", user_id)
                 with pytest.raises(abc_.MessageError):
-                    await bc.list_sessions("claude", user=user)
+                    await bc.list_sessions("claude", user_id=user_id)
             with pytest.raises(abc_.MessageError):
                 await sc.select_chat(abc_.ExistingChat(chat=""))
             assert all(r.path.endswith("/events") for r in broker.requests[count:])

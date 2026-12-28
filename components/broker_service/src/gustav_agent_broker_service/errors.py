@@ -39,6 +39,10 @@ class ContainerMissingError(DockerError):
     """No container with the name exists. The answer is ``404``."""
 
 
+class DatabaseUnavailableError(Exception):
+    """The broker cannot reach its database. The answer is ``503`` ``database_unavailable``."""
+
+
 class NotFoundError(Exception):
     """The URL names an agent or a path that does not exist. The answer is ``404``."""
 

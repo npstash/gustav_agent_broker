@@ -13,6 +13,7 @@ None.
 | DESIGN 6.1.1 | Broker service | api | `components/broker_service/src/gustav_agent_broker_service/api.py` |
 | DESIGN 6.1.1: Streams | Broker service | event proxy | `components/broker_service/src/gustav_agent_broker_service/proxy.py` |
 | DESIGN 6.1.1: Streams | Broker service | event proxy | `components/broker_service/src/gustav_agent_broker_service/streams.py` |
+| DESIGN 6.1.1: Deletions | Broker service | deletions | `components/broker_service/src/gustav_agent_broker_service/deletions.py` |
 | DESIGN 6.1.1: Text language | Broker service | language | `components/broker_service/src/gustav_agent_broker_service/language.py` |
 | DESIGN 6.1.1: Heartbeat | Broker service | event proxy | `components/broker_service/src/gustav_agent_broker_service/streams.py` |
 | DESIGN 6.1.1: Test doubles | Client library | — | `components/client/src/gustav_agent_broker_client/testing` |
@@ -35,13 +36,16 @@ None.
 | DESIGN 6.2: provider | Broker service | provider | `components/broker_service/src/gustav_agent_broker_service/opencode.py` |
 | DESIGN 6.2: container control | Broker service | container control | `components/broker_service/src/gustav_agent_broker_service/hostops.py` |
 | DESIGN 6.2: container control | Broker service | container control | `components/broker_service/src/gustav_agent_broker_service/docker.py` |
+| DESIGN 6.2: deletions | Broker service | deletions | `components/broker_service/src/gustav_agent_broker_service/deletions.py` |
+| DESIGN 6.2: deletions | Broker service | deletions | `components/broker_service/src/gustav_agent_broker_service/database.py` |
 | DESIGN 6.2: event proxy | Broker service | event proxy | `components/broker_service/src/gustav_agent_broker_service/proxy.py` |
 | DESIGN 6.2: event proxy | Broker service | event proxy | `components/broker_service/src/gustav_agent_broker_service/streams.py` |
 | DESIGN 6.2: language | Broker service | language | `components/broker_service/src/gustav_agent_broker_service/language.py` |
 | DESIGN 6.2.1 | Broker service | provider | `components/broker_service/src/gustav_agent_broker_service/opencode.py` |
 | DESIGN 6.2.2 | Broker service | container control | `components/broker_service/src/gustav_agent_broker_service/hostops.py` |
 | DESIGN 6.2.2 | Broker service | container control | `components/broker_service/src/gustav_agent_broker_service/docker.py` |
-| DESIGN 8.1 | Broker service | — | — |
+| DESIGN 8.1 | Broker service | deletions | `components/broker_service/src/gustav_agent_broker_service/database.py` |
+| DESIGN 8.1 | Broker service | deletions | `components/broker_service/src/gustav_agent_broker_service/deletions.py` |
 | DESIGN 8.2 | Agent API contract | — | `components/client/src/gustav_agent_broker_client/messages.schema.json` |
 | DESIGN 8.2 | Client library | — | `components/client/src/gustav_agent_broker_client/messages.py` |
 | DESIGN 8.3 | Broker service | — | `components/broker_service/config/config.yaml` |

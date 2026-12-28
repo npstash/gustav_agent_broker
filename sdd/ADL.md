@@ -155,3 +155,11 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261228-01 Opus-5.6/Nestor de66aa633203 The release workflow signs the image with a GitHub artifact attestation, and the grants files of the project name its repository; the daemons of the host check both
 - 20261228-02 Nestor de66aa633203 The sockets of the host daemons are in /run/maya; this replaces /run/gustav
 - 20261228-03 Opus-5.6/Nestor de66aa633203 The image records its base image in the standard labels org.opencontainers.image.base.name and org.opencontainers.image.base.digest; this replaces the label gustav.base.image
+- 20261228-04 Nestor ce4d44bd539a The field user is user_id in each message, and a user is known only by a random user ID, never by a username
+- 20261228-05 Opus-5.6/Nestor ce4d44bd539a The broker has an operation that deletes the sessions, the chats and the workspace folders of a user at an agent
+- 20261228-06 Opus-5.6/Nestor ce4d44bd539a The broker stores each deletion of a user, a chat or a session in PostgreSQL and repeats it until the agent confirms it; the database holds only these open deletions; this replaces the broker with no state
+- 20261228-07 Opus-5.6/Nestor ce4d44bd539a The broker has its own database and its own role on the PostgreSQL server of the target environment
+- 20261228-08 Opus-5.6/Nestor ce4d44bd539a The open deletions have a list, and a client can drop one
+- 20261228-09 Opus-5.6/Nestor ce4d44bd539a The broker lists the workspaces of a user, also a workspace with no chat
+- 20261228-10 Opus-5.6 ce4d44bd539a A delete call waits up to DELETION_ANSWER_WAIT for the agent and answers 204, or 202 with the open deletion
+- 20261228-11 Opus-5.6 ce4d44bd539a An error answer of an agent never confirms the deletion of a user
