@@ -1,0 +1,3 @@
+# The grants of the service at maya-creds-vaultkeeper-daemon. The repository signs the image of the service.
+# The grants that depend on the host are in the .override.yaml of the deployment project.
+image.repository: npstash/gustav_agent_broker

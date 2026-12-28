@@ -47,7 +47,7 @@ flowchart TD
     C[Client program<br/><i>voice client, security scanner, future RAG client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
     B -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
     B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
-    B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project gustav_hostops</i>]:::external
+    B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project maya_hostops</i>]:::external
     H -->|controls the containers| D[Docker engine<br/><i>external system</i>]:::external
     B -->|gets secrets with maya-creds, Unix socket| K[Credential daemon<br/><i>external system, maya-creds-vaultkeeper-daemon</i>]:::external
     K -->|reads secrets| V[(Vault of the broker<br/><i>vault</i>)]:::external
@@ -455,7 +455,7 @@ The provider `opencode` implements the operations of section 6.1.1 with the HTTP
 
 #### 6.2.2 Container control
 
-The container control sends each operation to hostops (project gustav_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `gustav-hostops-client` (0.0.2, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of gustav_hostops defines it.
+The container control sends each operation to hostops (project maya_hostops) at HOSTOPS_SOCKET. The api and the event proxy use it. It uses the asyncio client of the wheel `maya-hostops-client` (0.0.3, pinned by URL). The protocol is JSON-RPC 2.0; the OpenRPC document of maya_hostops defines it.
 
 | Operation | Method of hostops |
 | --- | --- |
@@ -657,7 +657,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 
 - `config/config.yaml` names no vault and no system. The local file of the host gives them (section 8.3). The start needs them also without the credential daemon.
 - A host without the credential daemon gives the secrets in `gustav_agent_broker.env` of the configuration folder, mode 600.
-- A host with the credential daemon mounts `/run/gustav` read-only with `compose.override.yaml`. Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
+- A host with the credential daemon mounts `/run/maya` read-only with `compose.override.yaml`. Its grants file `maya-creds-vaultkeeper-daemon-grants.override.yaml` grants the whole vault: `secrets.get: [{vault: <vault>}]`. The container has no vault and no vault tool.
 - The text form of a login at an agent holds the user name and no password.
 - A client project keeps its own copy of the API login in its own vault.
 
@@ -668,17 +668,17 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 - The tag `gustav_agent_broker-vX.Y.Z` runs the image release workflow. It runs the tests of each component, then builds the image `ghcr.io/npstash/gustav_agent_broker:X.Y.Z` and `:latest` from the files of the tag, and pushes both with the token of the repository. The tag version must be the version of `components/broker_service/pyproject.toml`.
 - The tag `gustav-agent-broker-client-vX.Y.Z` runs the client release workflow. It runs the tests of the client, then publishes a release with the wheel and `SHA256SUMS`. The tag version must be the version of `components/client/pyproject.toml`. A client project installs the wheel of a release, pinned by URL.
 - The image is built from `ubuntu:26.04` with Python 3.14 in a venv. It holds the files of the repository (both components) in `/opt/gustav_agent_broker`. It installs maya-creds and the client of hostops only as their release wheels. It holds no secret and no vault.
-- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The label `gustav.base.image` of the image holds the tag with the digest. Each build upgrades the apt packages from the live Ubuntu archive.
-- The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version and `prepare.sh`. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
-- A host mounts `/run/gustav` read-only at `/run/gustav` with `compose.override.yaml`: the sockets of hostops and of the credential daemon. The container has no vault and no vault tool. It has no Docker socket (DC-03).
+- The `Dockerfile` names the base image by tag in `BASE_IMAGE`. The release workflow pulls the tag and builds from its digest. The labels `org.opencontainers.image.base.name` and `org.opencontainers.image.base.digest` of the image hold the tag and the digest. Each build upgrades the apt packages from the live Ubuntu archive.
+- The release has the deploy bundle `gustav_agent_broker-deploy-X.Y.Z.tar.gz`, `image-signature.json` and `SHA256SUMS`. The bundle holds `compose.yaml` with the image of its version, `prepare.sh`, the grants files and `image-signature.json`. The workflow signs the image with a GitHub artifact attestation: `image-signature.json` of the release and of the bundle. The daemons of a host accept the container only with it. `deploy.sh` of the deployment project of the host downloads it, checks `SHA256SUMS` and runs `prepare.sh`. The deployment project keeps the version for a rollback.
+- A host mounts `/run/maya` read-only at `/run/maya` with `compose.override.yaml`: the sockets of hostops and of the credential daemon. The container has no vault and no vault tool. It has no Docker socket (DC-03).
 - The container runs as the service user of the host, if the host names one: `SERVICE_USER` of `config/service.env` beside the override file. Else it runs as the user of `prepare.sh`. `prepare.sh` gives the UID and the GID (`HOST_UID`, `HOST_GID`). The process never runs as root.
 - The container has a read-only rootfs and `no-new-privileges`. hostops and the credential daemon refuse a caller without them. HOME is the `tmpfs` `/home/gustav_agent_broker` of the process user. `/tmp` is a `tmpfs` of the process user too.
 - Container control: hostops controls the agent containers. The grants of the broker are host values: the host gives `hostops-grants.override.yaml` beside the override file.
-- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The project has no grants file.
+- `prepare.sh` makes the configuration folder and the deploy folder `${HOME}/containers/gustav_agent_broker/` with `compose.yaml` and `.env`. With `--override FILE`, it copies FILE as `compose.override.yaml`, reads the service user, and copies the grants files: `hostops-grants.yaml` and `maya-creds-vaultkeeper-daemon-grants.yaml` of the project, and each `.override.yaml` of the folder of FILE, mode 644. It replaces each `${NAME}` with its value in `.env`. The grants files of the project name only the repository that signs the image. It also copies `image-signature.json` of the bundle into the deploy folder.
 - A restart of the container does not update the code. A new release and `deploy.sh` do.
 - `compose.yaml` of this project defines the container `gustav_agent_broker`, with the restart policy `unless-stopped`. It holds no value of a host.
 - The container joins the Docker networks `gustav` and `agents` (DC-02). It publishes no port (DC-04).
-- Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/gustav`, read-only.
+- Mounts: the configuration folder of the process user `${HOST_CONFIG_HOME}/gustav_agent_broker/`, read-only, at `~/.config/gustav_agent_broker/` of the container, for the optional `local.yaml` and the secrets. `compose.override.yaml` of a host adds `/run/maya`, read-only.
 - The secrets without the credential daemon come from `gustav_agent_broker.env` of the configuration folder (`env_file`, optional).
 - `prepare.sh` writes the variables of `compose.yaml` into `.env` of the deploy folder: `HOST_UID`, `HOST_GID` and `HOST_CONFIG_HOME`. Run it as the user that deploys, not as root.
 - The service writes its log lines to the standard error output. The image gives the commit, its date and its subject in `GUSTAV_AGENT_BROKER_COMMIT`, `GUSTAV_AGENT_BROKER_COMMIT_DATE` and `GUSTAV_AGENT_BROKER_COMMIT_SUBJECT`.
@@ -689,7 +689,7 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | Python 3.14, aiohttp | Broker service, client library | HTTP server, HTTP client, SSE |
 | jsonschema | Client library | The check of each message against the schema |
 | cryptography | Broker service | A dependency of maya-creds |
-| hostops (gustav_hostops), client wheel `gustav-hostops-client` 0.0.2 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
+| hostops (maya_hostops), client wheel `maya-hostops-client` 0.0.3 | Broker service | Container control: `containers.list`, `containers.control`, `containers.watch` |
 | maya-creds (wheel 0.0.6) | Broker service | Secrets: the credential store, through the credential daemon or the environment |
 | maya-creds-vaultkeeper-daemon | Broker service with a vault | Secrets of the granted vault, through CREDENTIAL_SOCKET |
 | lingua-language-detector | Broker service | Language of the free texts of each agent |
@@ -717,10 +717,10 @@ The broker service gets its secrets from the credential store of maya-creds (whe
 | RECONNECT_INTERVAL | 5 | s | — (value of the client library) | Wait of the session client and the broker client between two tries to connect |
 | STREAM_QUEUE_LIMIT | 100 | events | `streams.queue_limit` (broker); value of the client library | Waiting events of a stream at which the side that notices it drops the connection |
 | AGENT_CONTROL_TIMEOUT | 60 | s | — (value of the client library) | Wait of the client library for the answer to start, stop and restart of an agent |
-| HOSTOPS_SOCKET | `/run/gustav/hostops.sock` | — | `docker.hostops` | The socket of hostops |
+| HOSTOPS_SOCKET | `/run/maya/hostops.sock` | — | `docker.hostops` | The socket of hostops |
 | HOSTOPS_LINE_MAX | 16 | MiB | — | Maximum of one line of hostops |
 | VAULT | empty | — | `credentials.vault` | The name of the vault, e.g. `vault-gustav_agent_broker`. The local file gives it |
-| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/gustav/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
+| CREDENTIAL_SOCKET | empty | — | `credentials.socket` | The socket of the credential daemon, e.g. `/run/maya/maya-creds-vaultkeeper-daemon.sock`. Empty: no credential daemon, or the socket of `CREDS_TRANSPORT_SOCKET` |
 | FOLDER_WAIT | 5 | s | — | The provider `opencode`: maximum wait for a new workspace folder |
 | FOLDER_POLL | 0.1 | s | — | The provider `opencode`: interval of the checks of a new workspace folder |
 | MODEL_WAIT | 30 | s | — | The provider `opencode`: maximum wait for a requested model that OpenCode does not list |

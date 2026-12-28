@@ -6,16 +6,16 @@
 
 | Item | Value |
 | --- | --- |
-| Commit | c6b3892920ba88c7693b15d14c78af6890311883 |
-| Version of gustav-agent-broker-service | 0.1.4 |
+| Commit | de66aa633203 |
+| Version of gustav-agent-broker-service | 0.1.5 |
 | Version of gustav-agent-broker-client | 0.1.2 |
-| Date of the test run | 2026-12-26 |
+| Date of the test run | 2026-12-28 |
 
 ## 2. Results
 
 | Test framework | Tests passed |
 | --- | --- |
-| pytest, `components/broker_service` | 174 |
+| pytest, `components/broker_service` | 181 |
 | pytest, `components/client` | 164 |
 
 ### 2.1 Failed tests

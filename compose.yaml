@@ -4,7 +4,7 @@
 # of .env: the service user of the host (SERVICE_USER of config/service.env beside the override file), else the user
 # of prepare.sh.
 # The rootfs is read-only. HOME and /tmp are tmpfs; the folders below HOME are host folders.
-# A host mounts /run/gustav read-only with compose.override.yaml: the sockets of the host operation service hostops
+# A host mounts /run/maya read-only with compose.override.yaml: the sockets of the host operation service hostops
 # and of the credential daemon. The container has no Docker socket.
 # The container is in the Docker networks gustav and agents. The agents are containers in agents. The broker, its
 # clients and the agents reach each other by container name.

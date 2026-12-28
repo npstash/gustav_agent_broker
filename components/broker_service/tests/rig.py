@@ -15,7 +15,7 @@ from pathlib import Path
 import aiohttp
 from docker_host import DockerHost
 from fake_agent import FakeAgent
-from gustav_hostops_client.fake import async_fake_hostops
+from maya_hostops_client.fake import async_fake_hostops
 from maya_creds import CredentialStore, FakeSecret
 from yarl import URL
 

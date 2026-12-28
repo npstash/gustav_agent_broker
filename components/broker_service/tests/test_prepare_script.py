@@ -190,6 +190,21 @@ def test_grants_file_of_the_project_goes_to_the_deploy_folder(layout: Layout) ->
     assert (layout.deploy_dir / "hostops-grants.yaml").read_text() == "containers.list: {}\n"
 
 
+def test_attestation_of_the_bundle_goes_to_the_deploy_folder(layout: Layout) -> None:
+    (layout.project / "image-signature.json").write_text("{}\n")
+    assert layout.run().returncode == 0
+    target = layout.deploy_dir / "image-signature.json"
+    assert target.read_text() == "{}\n" and target.stat().st_mode & 0o777 == 0o644
+    (layout.project / "image-signature.json").unlink()
+    assert layout.run().returncode == 0
+    assert not target.exists()                                               # the attestation of another image
+
+
+def test_grants_files_of_the_project_name_the_repository_of_the_image() -> None:
+    for daemon in ("hostops", "maya-creds-vaultkeeper-daemon"):
+        assert load_yaml(PROJECT / f"{daemon}-grants.yaml") == {"image.repository": "npstash/gustav_agent_broker"}
+
+
 def test_old_grants_files_go_away_without_a_source(layout: Layout) -> None:
     layout.deploy_dir.mkdir(parents=True)
     (layout.deploy_dir / "hostops-grants.override.yaml").write_text("old")

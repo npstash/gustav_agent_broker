@@ -9,8 +9,8 @@ from unittest.mock import create_autospec
 import pytest
 from docker_host import DockerHost, docker_event
 from fake_agent import FakeAgent
-from gustav_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
 from maya_creds import CredentialStore
+from maya_hostops_client import AsyncEventStream, AsyncHostOps, DockerObject, HostOpsError, NotGrantedError
 from rig import CONTAINER, engine, pending_tasks, settings_for, until
 
 import gustav_agent_broker_client as abc_

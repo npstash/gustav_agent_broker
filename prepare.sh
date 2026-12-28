@@ -100,6 +100,13 @@ write_grants() {
     mv -f "$target.prepare.tmp" "$target"
     echo "prepare: wrote $target from $source"
 }
+# The attestation of the image. The daemons of the host accept the container only with it. A copy of the repository has
+# no attestation: only the release bundle holds it.
+if [[ -f "$PROJECT/image-signature.json" ]]; then
+    act install -m 644 "$PROJECT/image-signature.json" "$DEPLOY_DIR/image-signature.json"
+else
+    act rm -f "$DEPLOY_DIR/image-signature.json"
+fi
 # A grants file without a source gives no grants: remove the deployed copy.
 for daemon in $DAEMONS; do
     for name in "$daemon-grants.yaml" "$daemon-grants.override.yaml"; do

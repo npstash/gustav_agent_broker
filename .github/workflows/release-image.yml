@@ -2,8 +2,8 @@ name: Release image
 
 # A tag gustav_agent_broker-vX.Y.Z builds the image ghcr.io/npstash/gustav_agent_broker:X.Y.Z from the files of the
 # tag, pushes it with the tags X.Y.Z and latest, and publishes a GitHub release with the deploy bundle
-# gustav_agent_broker-deploy-X.Y.Z.tar.gz and SHA256SUMS. The tests of each component run first. The tag version
-# must equal the version in components/broker_service/pyproject.toml.
+# gustav_agent_broker-deploy-X.Y.Z.tar.gz, the attestation image-signature.json and SHA256SUMS. The tests of each
+# component run first. The tag version must equal the version in components/broker_service/pyproject.toml.
 
 on:
   push:
@@ -12,6 +12,8 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write
+  attestations: write
 
 env:
   SERVICE: gustav_agent_broker
@@ -54,7 +56,7 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       # The base image floats: pull its tag, then build from the digest of the pulled image.
-      # The label gustav.base.image of the image thus records the digest.
+      # The labels org.opencontainers.image.base.* record the tag and the digest.
       - name: Build the image
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -63,7 +65,7 @@ jobs:
           base_tag="$(sed -n 's/^ARG[[:space:]]\{1,\}BASE_IMAGE=//p' components/broker_service/Dockerfile | head -n 1)"
           docker pull -q "$base_tag"
           base_ref="$base_tag@$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$base_tag" \
-              | sed -n "s|^${base_tag%:*}@||p" | head -n 1)"
+              | sed -n 's|^.*@||p' | head -n 1)"
           [[ "$base_ref" == *@sha256:* ]] || { echo "The digest of $base_tag is unknown." >&2; exit 1; }
           docker build \
               --build-arg "BASE_IMAGE=$base_ref" \
@@ -72,18 +74,34 @@ jobs:
               --build-arg "GUSTAV_AGENT_BROKER_COMMIT_DATE=$(git log -1 --format=%cI)" \
               --build-arg "GUSTAV_AGENT_BROKER_COMMIT_SUBJECT=$(git log -1 --format=%s)" \
               --label "org.opencontainers.image.source=$REPOSITORY" \
+              --label "org.opencontainers.image.base.name=${base_ref%@*}" \
+              --label "org.opencontainers.image.base.digest=${base_ref#*@}" \
               --label "org.opencontainers.image.version=$VERSION" \
               -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
               -f components/broker_service/Dockerfile .
       - name: Push the image
+        id: push
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
-      # The bundle: compose.yaml with the image of this version, prepare.sh and the grants files of the project.
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$VERSION" \
+              | sed -n "s|^$IMAGE@||p" | head -n 1)"
+          [[ "$digest" == sha256:* ]] || { echo "The digest of $IMAGE:$VERSION is unknown." >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # The attestation: the daemons of a host accept the container only with it.
+      - name: Sign the image
+        id: sign
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+      # The bundle: compose.yaml with the image of this version, prepare.sh, the grants files of the project
+      # and the attestation of the image.
       - name: Build the deploy bundle
         env:
+          SIGNATURE: ${{ steps.sign.outputs.bundle-path }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           bundle="dist/bundle"
@@ -91,17 +109,21 @@ jobs:
           sed "s|image: $IMAGE:<version>|image: $IMAGE:$VERSION|" compose.yaml > "$bundle/compose.yaml"
           grep -q "image: $IMAGE:$VERSION" "$bundle/compose.yaml" || { echo "compose.yaml names no image." >&2; exit 1; }
           cp prepare.sh "$bundle/"
+          cp "$SIGNATURE" dist/image-signature.json
+          cp "$SIGNATURE" "$bundle/image-signature.json"
+          chmod 644 dist/image-signature.json "$bundle/image-signature.json"
           for name in hostops-grants.yaml maya-creds-vaultkeeper-daemon-grants.yaml; do
               [ ! -f "$name" ] || cp "$name" "$bundle/"
           done
           chmod 755 "$bundle/prepare.sh"
           tar -czf "dist/$SERVICE-deploy-$VERSION.tar.gz" -C "$bundle" .
-          cd dist && sha256sum "$SERVICE-deploy-$VERSION.tar.gz" > SHA256SUMS
+          cd dist && sha256sum "$SERVICE-deploy-$VERSION.tar.gz" image-signature.json > SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$TAG" "dist/$SERVICE-deploy-$VERSION.tar.gz" dist/SHA256SUMS --title "$TAG" \
+          gh release create "$TAG" "dist/$SERVICE-deploy-$VERSION.tar.gz" dist/image-signature.json dist/SHA256SUMS \
+              --title "$TAG" \
               --notes "Image $IMAGE:$VERSION and its deploy bundle."

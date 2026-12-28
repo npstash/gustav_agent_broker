@@ -1,5 +1,13 @@
 # Releases
 
+## gustav-agent-broker-service 0.1.5 — 2026-12-28 — de66aa633203
+
+### Functional changes
+- The release signs the image with a GitHub artifact attestation, `image-signature.json`. `prepare.sh` copies it into the deploy folder.
+- The host mounts `/run/maya` in place of `/run/gustav`: the sockets of the host daemons moved. Change the mount in `compose.override.yaml` and `credentials.socket`.
+- The default of `docker.hostops` is `/run/maya/hostops.sock`. The broker uses the client wheel `maya-hostops-client` 0.0.3.
+- The labels `org.opencontainers.image.base.name`, `org.opencontainers.image.base.digest` and `org.opencontainers.image.created` replace the labels `gustav.base.image` and `gustav.build.time`.
+
 ## gustav-agent-broker-service 0.1.4 — 2026-12-22 — d057faaf97b2
 
 ### Functional changes

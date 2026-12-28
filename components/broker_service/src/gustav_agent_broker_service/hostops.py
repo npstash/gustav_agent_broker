@@ -15,7 +15,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterable
 
 from gustav_agent_broker_client.models import ContainerState
-from gustav_hostops_client import (AsyncHostOps, ContainerAction, FailedError, HostOpsError, Timeouts,
+from maya_hostops_client import (AsyncHostOps, ContainerAction, FailedError, HostOpsError, Timeouts,
                                    async_hostops_client)
 
 from . import logs
