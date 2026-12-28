@@ -2,17 +2,15 @@
 # The build context is the root of the repository: the release workflow builds from the files of the tag.
 # .dockerignore keeps git data and local files out. The image holds no secret and no vault.
 # maya-creds and the client of hostops come as release wheels, pinned by URL in requirements.txt.
-# A host mounts the socket folder /run/gustav of the credential daemon and hostops (compose.override.yaml of the host).
+# A host mounts the socket folder /run/maya of the credential daemon and hostops (compose.override.yaml of the host).
 # The base image floats: ARG BASE_IMAGE names it by tag. The release workflow pulls the tag and gives
-# BASE_IMAGE with the digest of the pulled image, so the label gustav.base.image records the digest.
+# BASE_IMAGE with the digest of the pulled image, and records it in the labels org.opencontainers.image.base.*.
 # Each build upgrades the apt packages from the live Ubuntu archive. For fixes of OS packages, release again.
-ARG BASE_IMAGE=ubuntu:26.04
+ARG BASE_IMAGE=docker.io/library/ubuntu:26.04
 FROM ${BASE_IMAGE}
-ARG BASE_IMAGE
-LABEL gustav.base.image=${BASE_IMAGE}
 # The release workflow sets BUILD_TIME at each build: each later step runs again, and apt upgrades the packages.
 ARG BUILD_TIME=unknown
-LABEL gustav.build.time=${BUILD_TIME}
+LABEL org.opencontainers.image.created=${BUILD_TIME}
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

@@ -152,3 +152,6 @@ The commit ID of each entry of 20261114 and of 20261115-01 is the last commit of
 - 20261221-04 Nestor d02e49e6054f The broker logs in to the agent claude with HTTP basic authentication; the login comes from the vault of the broker
 - 20261222-01 Nestor d057faaf97b2 maya-auth is renamed to maya-creds completely with no alias: the broker uses the wheel maya-creds 0.0.6, the credential daemon maya-creds-vaultkeeper-daemon, its socket /run/gustav/maya-creds-vaultkeeper-daemon.sock and its grants file maya-creds-vaultkeeper-daemon-grants.yaml
 - 20261226-02 Nestor 87003f7203db The container of the broker is in the Docker networks gustav and agents; the agents are containers in agents
+- 20261228-01 Opus-5.6/Nestor de66aa633203 The release workflow signs the image with a GitHub artifact attestation, and the grants files of the project name its repository; the daemons of the host check both
+- 20261228-02 Nestor de66aa633203 The sockets of the host daemons are in /run/maya; this replaces /run/gustav
+- 20261228-03 Opus-5.6/Nestor de66aa633203 The image records its base image in the standard labels org.opencontainers.image.base.name and org.opencontainers.image.base.digest; this replaces the label gustav.base.image

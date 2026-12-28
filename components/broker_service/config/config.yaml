@@ -28,9 +28,9 @@ streams:
   heartbeat_interval_s: 15   # HEARTBEAT_INTERVAL
   queue_limit: 100           # STREAM_QUEUE_LIMIT: waiting events of a client stream
 
-# The container control through the host operation service hostops (project gustav_hostops).
+# The container control through the host operation service hostops (project maya_hostops).
 docker:
-  hostops: /run/gustav/hostops.sock   # HOSTOPS_SOCKET: the socket of hostops
+  hostops: /run/maya/hostops.sock   # HOSTOPS_SOCKET: the socket of hostops
 
 language:
   languages: [en, pl]        # LANGUAGES
@@ -42,7 +42,7 @@ language:
 # else from the environment variable env, or from the file of <env>_FILE. local.yaml gives the vault and the system of each secret.
 credentials:
   vault: ""                          # the name of the vault; local.yaml gives it
-  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/gustav/maya-creds-vaultkeeper-daemon.sock
+  socket: ""                         # empty: no credential daemon; or its socket, e.g. /run/maya/maya-creds-vaultkeeper-daemon.sock
   secrets:
     api_username: {system: "", key: username, env: GUSTAV_AGENT_BROKER_API_USERNAME}
     api_password: {system: "", key: password, env: GUSTAV_AGENT_BROKER_API_PASSWORD}

@@ -145,7 +145,7 @@ class Settings:
     port: int = 38443
     heartbeat_interval: float = 15.0
     queue_limit: int = 100
-    hostops_socket: str = "/run/gustav/hostops.sock"
+    hostops_socket: str = "/run/maya/hostops.sock"
     log_level: str = "INFO"
     reconnect_interval: float = RECONNECT_INTERVAL_S
     agent_request_timeout: float = AGENT_REQUEST_TIMEOUT_S
