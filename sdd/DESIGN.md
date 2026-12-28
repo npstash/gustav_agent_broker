@@ -44,7 +44,7 @@ System boundary: the broker service, its client library and the agent API contra
 
 ```mermaid
 flowchart TD
-    C[Client program<br/><i>voice client, security scanner, future RAG client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
+    C[Client program<br/><i>voice client, future RAG client</i>] -->|commands, events, HTTP| B[Agent Broker<br/><i>this system</i>]
     B -->|agent API, HTTP, basic authentication| A1[Claude server<br/><i>agent</i>]
     B -->|OpenCode API, HTTP, basic authentication| A2[OpenCode<br/><i>agent</i>]
     B -->|start, stop, restart, inspect, events; Unix socket| H[hostops<br/><i>external system, project maya_hostops</i>]:::external
@@ -53,7 +53,7 @@ flowchart TD
     K -->|reads secrets| V[(Vault of the broker<br/><i>vault</i>)]:::external
 ```
 
-- **Client program:** a program that sends commands to an agent and reads the events, e.g. the voice client and the security scanner. A RAG client is a future client. It uses the client library.
+- **Client program:** a program that sends commands to an agent and reads the events, e.g. the voice client. A RAG client is a future client. It uses the client library.
 - **Claude server:** the agent for Claude Code. It implements the agent API of this project.
 - **OpenCode:** an agent with its own API. The broker has an adapter for it.
 - **hostops:** the host operation service of the host. It inspects, starts, stops and restarts the granted containers and sends their events (HOSTOPS_SOCKET, section 6.2.2).
